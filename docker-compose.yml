@@ -1,0 +1,60 @@
+name: barq
+
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      # Applies only when the database is first created.
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-root}
+      MYSQL_DATABASE: barq
+    command: --innodb-buffer-pool-size=256M
+    restart: unless-stopped
+    volumes:
+      - mysql_data:/var/lib/mysql
+    ports:
+      - "127.0.0.1:3309:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 5s
+      retries: 20
+    logging:
+      driver: "json-file"
+      options: { max-size: "10m", max-file: "3" }
+
+  barq:
+    container_name: barq
+    build: .
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_PASSWORD: ${DB_ROOT_PASSWORD:-root}
+      JAVA_TOOL_OPTIONS: "-Xmx512m"
+      # One bot per running server. Empty = phone sign-in is off.
+      BARQ_TELEGRAM_BOT_TOKEN: ${BARQ_TELEGRAM_BOT_TOKEN:-}
+      # Routing. The default is the public OSRM demo server: development only, self-host for production.
+      BARQ_OSRM_URL: ${BARQ_OSRM_URL-https://router.project-osrm.org}
+      # First administrator. Used only while no administrator exists.
+      BARQ_BOOTSTRAP_ADMIN_USERNAME: ${BARQ_BOOTSTRAP_ADMIN_USERNAME:-}
+      BARQ_BOOTSTRAP_ADMIN_PASSWORD: ${BARQ_BOOTSTRAP_ADMIN_PASSWORD:-}
+      # The address of this server as phones see it, for returning from a payment page.
+      BARQ_PUBLIC_URL: ${BARQ_PUBLIC_URL:-http://localhost:8083}
+      BARQ_GEOCODING_URL: ${BARQ_GEOCODING_URL-https://nominatim.openstreetmap.org}
+      # Online payment accounts (used from the payments step on).
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      MYFATOORAH_API_KEY: ${MYFATOORAH_API_KEY:-}
+      MYFATOORAH_BASE_URL: ${MYFATOORAH_BASE_URL:-https://apitest.myfatoorah.com}
+      MYFATOORAH_WEBHOOK_SECRET: ${MYFATOORAH_WEBHOOK_SECRET:-}
+    ports:
+      # All interfaces, so a real phone on the same network can reach it.
+      - "8083:8080"
+    logging:
+      driver: "json-file"
+      options: { max-size: "20m", max-file: "5" }
+
+volumes:
+  mysql_data:

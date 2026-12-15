@@ -1,0 +1,91 @@
+package com.barq.driver;
+
+import com.barq.audit.AuditService;
+import com.barq.common.ApiException;
+import com.barq.realtime.Events;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Map;
+
+// Verification documents. Private: only the driver who uploaded one and administrators can read it.
+@Service
+public class DocumentService {
+
+    public static final int MAX_BYTES = 5 * 1024 * 1024;
+
+    private final JdbcTemplate jdbc;
+    private final DriverService drivers;
+    private final AuditService audit;
+    private final Events events;
+
+    public DocumentService(JdbcTemplate jdbc, DriverService drivers, AuditService audit, Events events) {
+        this.jdbc = jdbc;
+        this.drivers = drivers;
+        this.audit = audit;
+        this.events = events;
+    }
+
+    public List<Map<String, Object>> list(long driverId) {
+        return jdbc.queryForList("SELECT id, type_key AS type, mime_type AS mimeType, size_bytes AS size, status, note, " +
+            "uploaded_at AS uploadedAt FROM driver_documents WHERE driver_id = ? ORDER BY type_key", driverId);
+    }
+
+    // Replaces the previous document of the type. Anything new has to be reviewed.
+    @Transactional
+    public void upload(long driverId, String type, byte[] content) {
+        if (drivers.profile(driverId) == null) throw new ApiException(409, "NO_VEHICLE", "Save your vehicle first");
+        if (jdbc.queryForList("SELECT 1 FROM document_types WHERE `key` = ? AND enabled", type).isEmpty())
+            throw ApiException.invalid("Unknown document type");
+        if (content.length == 0 || content.length > MAX_BYTES) throw new ApiException(413, "TOO_LARGE", "The file must be at most 5 MB");
+        String mime = sniff(content);
+        jdbc.update("INSERT INTO driver_documents (driver_id, type_key, mime_type, size_bytes, content) VALUES (?,?,?,?,?) " +
+            "ON DUPLICATE KEY UPDATE mime_type = VALUES(mime_type), size_bytes = VALUES(size_bytes), content = VALUES(content), " +
+            "status = 'PENDING', note = NULL, uploaded_at = CURRENT_TIMESTAMP(3), reviewed_by = NULL, reviewed_at = NULL",
+            driverId, type, mime, content.length, content);
+        drivers.backToReview(driverId);
+    }
+
+    // The type is read from the file itself; what the client claims is not trusted.
+    private static String sniff(byte[] b) {
+        if (b.length > 3 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF) return "image/jpeg";
+        if (b.length > 8 && (b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') return "image/png";
+        if (b.length > 5 && b[0] == '%' && b[1] == 'P' && b[2] == 'D' && b[3] == 'F') return "application/pdf";
+        throw new ApiException(415, "FILE_TYPE", "Send a JPEG, PNG or PDF file");
+    }
+
+    // ownerId null = an administrator, who may read any.
+    public ResponseEntity<byte[]> content(long id, Long ownerId) {
+        var rows = jdbc.queryForList("SELECT mime_type, content FROM driver_documents WHERE id = ? AND (? IS NULL OR driver_id = ?)",
+            id, ownerId, ownerId);
+        if (rows.isEmpty()) throw new ApiException(404, "NOT_FOUND", "No such document");
+        return ResponseEntity.ok()
+            .header("Content-Type", (String) rows.get(0).get("mime_type"))
+            .header("X-Content-Type-Options", "nosniff")
+            .cacheControl(CacheControl.noStore())
+            .body((byte[]) rows.get(0).get("content"));
+    }
+
+    @Transactional
+    public void review(long adminId, long documentId, String status, String note) {
+        if (!"APPROVED".equals(status) && !"REJECTED".equals(status)) throw ApiException.invalid("status must be APPROVED or REJECTED");
+        String reason = note == null || note.isBlank() ? null : note.trim();
+        if (reason != null && reason.length() > 500) throw ApiException.invalid("note is too long");
+        var rows = jdbc.queryForList("SELECT d.driver_id, t.required, t.name_en FROM driver_documents d " +
+            "JOIN document_types t ON t.`key` = d.type_key WHERE d.id = ?", documentId);
+        if (rows.isEmpty()) throw new ApiException(404, "NOT_FOUND", "No such document");
+        long driverId = ((Number) rows.get(0).get("driver_id")).longValue();
+        jdbc.update("UPDATE driver_documents SET status = ?, note = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
+            status, reason, adminId, documentId);
+        audit.record(adminId, "DOCUMENT_" + status, "driver " + driverId + ", document " + documentId);
+        // An approved driver cannot keep working with a required document that was turned down.
+        if (status.equals("REJECTED") && Boolean.TRUE.equals(rows.get(0).get("required"))
+                && "APPROVED".equals(drivers.profile(driverId).get("status")))
+            drivers.setStatus(adminId, driverId, "NEEDS_INFO", reason != null ? reason : "Upload again: " + rows.get(0).get("name_en"));
+        events.driver(driverId, "profile.updated");
+    }
+}

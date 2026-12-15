@@ -1,0 +1,47 @@
+spring:
+  task:
+    scheduling:
+      pool:
+        # A slow push message must not delay expiry or the socket heartbeat.
+        size: 3
+  datasource:
+    # Times are stored and read in UTC.
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3309}/barq?useUnicode=true&characterEncoding=UTF-8&connectionCollation=utf8mb4_unicode_ci&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
+    username: ${DB_USER:root}
+    password: ${DB_PASSWORD:root}
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
+  flyway:
+    locations: ${BARQ_MIGRATIONS:filesystem:/flyway-sql/migrations}
+
+server:
+  port: 8080
+  tomcat:
+    # Reads an oversized upload to the end, so the client gets the message and not a dropped connection.
+    max-swallow-size: 20MB
+
+barq:
+  routing:
+    # An OSRM server. Empty = straight-line estimate. The public demo server is for development only.
+    osrm-url: ${BARQ_OSRM_URL:}
+  telegram:
+    bot-token: ${BARQ_TELEGRAM_BOT_TOKEN:}
+  bootstrap-admin:
+    username: ${BARQ_BOOTSTRAP_ADMIN_USERNAME:}
+    password: ${BARQ_BOOTSTRAP_ADMIN_PASSWORD:}
+  # Where this server is reached from a customer's phone; payment pages send people back here.
+  public-url: ${BARQ_PUBLIC_URL:http://localhost:8083}
+  stripe:
+    secret-key: ${STRIPE_SECRET_KEY:}
+    webhook-secret: ${STRIPE_WEBHOOK_SECRET:}
+  myfatoorah:
+    api-key: ${MYFATOORAH_API_KEY:}
+    base-url: ${MYFATOORAH_BASE_URL:https://apitest.myfatoorah.com}
+  geocoding:
+    # A Nominatim server. Empty = no address search. The public one is for development only.
+    url: ${BARQ_GEOCODING_URL:}
+  cors:
+    # Only browsers care (the admin portal). Sessions are bearer tokens, not cookies.
+    allowed-origins: ${BARQ_CORS_ORIGINS:http://localhost:5001}
