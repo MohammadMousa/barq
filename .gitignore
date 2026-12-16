@@ -17,3 +17,13 @@ docker-compose.override.yml
 .project
 .settings/
 .claude/
+
+# Private project materials (never committed)
+/specs/
+/demo/
+/AGENTS.md
+/CLAUDE.md
+/AGENTS.local.md
+/CLAUDE.local.md
+/to_*_AI_*
+/ai-coordination/

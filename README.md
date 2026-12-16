@@ -3,7 +3,15 @@
 Spring Boot REST API for Barq, a ride-hailing and parcel delivery marketplace where drivers compete on price.
 One deployment is one marketplace (not multi-tenant).
 
-Developer docs: [docs/](docs/). Current state: [docs/status.md](docs/status.md).
+Documentation: [docs/](docs/README.md).
+
+## Screenshots
+
+| Customer | Driver | Dashboard |
+|---|---|---|
+| ![Offers](https://raw.githubusercontent.com/MohammadMousa/barq_customer/main/docs/screenshots/01_offers.png) | ![Requests](https://raw.githubusercontent.com/MohammadMousa/barq_driver/main/docs/screenshots/01_requests.png) | ![Overview](https://raw.githubusercontent.com/MohammadMousa/barq_admin/main/docs/screenshots/01_overview.png) |
+
+More in each app repository's README.
 
 ## Running locally
 
@@ -23,6 +31,6 @@ API on 8083, MySQL on 3309, dashboard (`../barq_admin`) on 5001. More in [docs/d
 | [barq_customer](https://github.com/MohammadMousa/barq_customer) | Customer app (Flutter, Android), with screenshots |
 | [barq_driver](https://github.com/MohammadMousa/barq_driver) | Driver app (Flutter, Android), with screenshots |
 | [barq_admin](https://github.com/MohammadMousa/barq_admin) | Administration dashboard (Flutter web), with screenshots |
-| `barq_shared` | Flutter package used by both apps (not published yet); keep it in the folder next to the others |
+| [barq_shared](https://github.com/MohammadMousa/barq_shared) | Flutter package used by both apps; keep it in the folder next to the others |
 
-The backend has no user interface, so it has no screenshots.
+The backend has no user interface of its own; the screenshots above come from the apps.
