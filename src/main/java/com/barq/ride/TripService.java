@@ -161,15 +161,19 @@ public class TripService {
         changed(trip, to, actor);
     }
 
+    private static String service(Row trip) {
+        return trip.parcel() ? "PARCEL" : "RIDE";
+    }
+
     private void changed(Row trip, String status, long actor) {
         jdbc.update("INSERT INTO trip_events (trip_id, status, actor_user_id) VALUES (?,?,?)", trip.id(), status, actor);
         events.customer(trip.customerId(), "trip.updated", "tripId", trip.id(), "status", status);
         events.driver(trip.driverId(), "trip.updated", "tripId", trip.id(), "status", status);
         switch (status) {
             case "DRIVER_ARRIVED" -> notifications.customer(trip.customerId(), NotificationType.DRIVER_ARRIVED, "tripId", trip.id());
-            case "IN_PROGRESS" -> notifications.customer(trip.customerId(), NotificationType.TRIP_STARTED, "tripId", trip.id());
+            case "IN_PROGRESS" -> notifications.customer(trip.customerId(), NotificationType.TRIP_STARTED, "tripId", trip.id(), "service", service(trip));
             case "COMPLETED" -> notifications.customer(trip.customerId(), NotificationType.TRIP_COMPLETED,
-                "tripId", trip.id(), "price", trip.fare(), "currency", trip.currency());
+                "tripId", trip.id(), "price", trip.fare(), "currency", trip.currency(), "service", service(trip));
             // The side that cancelled already knows.
             case "CANCELLED" -> {
                 if (actor == trip.driverId()) notifications.customer(trip.customerId(), NotificationType.TRIP_CANCELLED, "tripId", trip.id());

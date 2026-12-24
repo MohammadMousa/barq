@@ -2,10 +2,12 @@ package com.barq.notify;
 
 import com.barq.auth.Role;
 import com.barq.config.SettingsRepository;
+import com.barq.realtime.Events;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,8 +25,10 @@ public class NotificationService {
     private final SettingsRepository settings;
     private final PushProvider push;
     private final ObjectMapper json;
+    private final Events events;
 
-    public NotificationService(JdbcTemplate jdbc, SettingsRepository settings, PushProvider push, ObjectMapper json) {
+    public NotificationService(JdbcTemplate jdbc, SettingsRepository settings, PushProvider push, ObjectMapper json, Events events) {
+        this.events = events;
         this.jdbc = jdbc;
         this.settings = settings;
         this.push = push;
@@ -49,8 +53,22 @@ public class NotificationService {
         Map<String, Object> data = new LinkedHashMap<>();
         for (int i = 0; i < keysAndValues.length; i += 2) data.put((String) keysAndValues[i], keysAndValues[i + 1]);
         try {
-            jdbc.update("INSERT INTO notifications (user_id, role, type, data, push) VALUES (?,?,?,?,?)",
-                userId, role.name(), type.name(), json.writeValueAsString(data), type.pushed() ? "PENDING" : "NONE");
+            String body = json.writeValueAsString(data);
+            var keys = new GeneratedKeyHolder();
+            jdbc.update(c -> {
+                var st = c.prepareStatement("INSERT INTO notifications (user_id, role, type, data, push) VALUES (?,?,?,?,?)",
+                    java.sql.Statement.RETURN_GENERATED_KEYS);
+                st.setLong(1, userId);
+                st.setString(2, role.name());
+                st.setString(3, type.name());
+                st.setString(4, body);
+                st.setString(5, type.pushed() ? "PENDING" : "NONE");
+                return st;
+            }, keys);
+            // The open app shows it at once; the list and the count come from the API.
+            var id = keys.getKey();
+            if (role == Role.CUSTOMER) events.customer(userId, "notification.new", "id", id, "kind", type.name(), "data", data);
+            else events.driver(userId, "notification.new", "id", id, "kind", type.name(), "data", data);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
         }

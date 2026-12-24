@@ -5,6 +5,20 @@ One deployment is one marketplace (not multi-tenant).
 
 Documentation: [docs/](docs/README.md).
 
+[![Barq demo: a ride and a parcel from request to payment](https://img.youtube.com/vi/KdCxQNa-VtM/maxresdefault.jpg)](https://youtu.be/KdCxQNa-VtM)
+
+Watch the demo: a ride and a parcel, from the customer's price to the driver's wallet.
+
+## What it does
+
+- **Marketplace:** a customer proposes a price for a ride or a parcel, nearby drivers offer, the customer picks one. Trips run through start code, live location, cancellation rules and ratings both ways.
+- **Payment:** cash, or online through Stripe (cards) and MyFatoorah (mada, Apple Pay). The customer chooses the method with the request. Only the provider's own answer marks a trip paid; refunds can be partial or full. The page a customer returns to after paying is in the customer's language, with dark mode.
+- **Driver wallet:** an append-only ledger of cash collected, commission, settlements and payouts, and a driver earnings view by day, week and month with the cash and online split.
+- **Insights for the owner:** peak hours, how people pay, top drivers, why trips are cancelled, and commission by week.
+- **Audit log:** every administrative action is recorded as a code with who and what it concerned, worded by the dashboard in Arabic or English.
+- **Notifications:** saved with the change that causes them, shown in the apps live, and optionally sent through Telegram.
+- **Arabic and English** everywhere, with the country, currency, payment methods and rules as configuration.
+
 ## Screenshots
 
 | Customer | Driver | Dashboard |

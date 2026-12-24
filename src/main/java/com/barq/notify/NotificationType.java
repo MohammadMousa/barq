@@ -27,6 +27,8 @@ public enum NotificationType {
     ACCOUNT_NEEDS_INFO("We need more information to approve your driver account. Open the app.",
         "نحتاج إلى معلومات إضافية لاعتماد حسابك. افتح التطبيق."),
     ACCOUNT_REJECTED("Your driver account was not approved.", "لم يتم اعتماد حسابك كسائق."),
+    DOCUMENT_APPROVED("Your {documentType} document was approved.", "تم اعتماد مستندك: {documentType}."),
+    DOCUMENT_REJECTED("Your {documentType} document was not accepted. Upload it again.", "لم يتم قبول مستندك: {documentType}. ارفعه مرة أخرى."),
     ACCOUNT_SUSPENDED("Your driver account is suspended.", "تم إيقاف حسابك كسائق.");
 
     private final String en;

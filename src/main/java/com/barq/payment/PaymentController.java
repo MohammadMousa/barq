@@ -56,11 +56,7 @@ public class PaymentController {
     @GetMapping(value = "/payments/return/{reference}", produces = MediaType.TEXT_HTML_VALUE + ";charset=UTF-8")
     public String returned(@PathVariable String reference) {
         boolean paid = payments.returned(reference).equals("PAID");
-        return "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>" +
-            "<title>Barq</title><body style='font-family:sans-serif;text-align:center;padding:3em 1em'>" +
-            (paid ? "<h2>Payment received</h2><p dir=rtl>تم استلام الدفعة</p>"
-                  : "<h2>Payment not completed</h2><p dir=rtl>لم يكتمل الدفع</p>") +
-            "<p>Return to the Barq app.</p><p dir=rtl>عد إلى تطبيق برق.</p>";
+        return PaymentPage.result(payments.customerLanguage(reference), paid);
     }
 
     // Webhooks only prompt the server to ask the provider; nothing in them is believed.

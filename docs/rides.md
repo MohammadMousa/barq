@@ -90,11 +90,16 @@ database backups include them. Only the driver and administrators can read them.
 `/api/admin/*`: overview, drivers, documents, customers, requests, trips, finance, configuration, audit log.
 Money is only ever added to: `settlements` (commission paid) and `adjustments` (corrections, note required).
 
+**Insights** (`GET /api/admin/insights?from&to`, dates `yyyy-MM-dd`, default the last 90 days): `peakHours` (`weekday` 1-7 Monday first, `hour`, `trips`, in the country's own time zone, `countries.timezone`), `paymentMethods` (`method`, `name` {en, ar}, `trips`, `amount`), `topDrivers` (10 by fares), `cancellationReasons` (`reason` code: who cancelled and how far the trip had got, such as `CUSTOMER_EN_ROUTE` or `DRIVER_ARRIVED`; `NO_DRIVER_FOUND` and `REQUEST_WITHDRAWN` for requests that never became a trip) and `commissionByWeek` (`weekStart` Monday in the country's time zone but never before `from`, `commission` from the ledger's commission entries net of reversals, so the weeks add up to the overview's `commissionRevenue` for the same range, and `gross`, the fares of trips completed that week). Daily trips and the cancellation rate are in the overview.
+
+**Audit log** (`GET /api/admin/audit`, newest 300): every entry is an action code (`DRIVER_APPROVED`, `DOCUMENT_REJECTED`, `PAYOUT_RECORDED`, `COMMISSION_SETTLED`, `BALANCE_ADJUSTED`, `REFUND_REQUESTED`, `RATING_HIDDEN`, `SETTING_CHANGED` and so on) with `subjectType`, `subjectId`, the resolved `subject` name, `amount` and `currency`, and a `note` that a person typed. The dashboard words it in its language. Administrator sign-ins are recorded too (`ADMIN_LOGIN`); `barq.audit.sign-ins: false` leaves them out.
+
 ## Ratings
 
 `POST /api/{customer|driver}/trips/{id}/rating` with `stars` (1-5) and an optional `review`: once per side per completed
 trip. Averages are shown with offers, requests and trips. An administrator can hide a rating, which removes it from the
-average (`POST /api/admin/ratings/{id}/visibility`).
+average (`POST /api/admin/ratings/{id}/visibility`). The trip still to rate is `toRate` in `/api/customer/current` and `/api/driver/current`:
+`{tripId, name, service}`, where `service` is `RIDE` or `PARCEL` and `name` is the other side.
 
 ## Notifications
 
@@ -102,6 +107,13 @@ Saved in the database in the same step as the change that causes them (`GET /api
 also sent by a job through `PushProvider`, today the Telegram bot; users can turn that off in the app and an
 administrator can turn it off for everyone (`notify_telegram_enabled`). An alert older than ten minutes is not sent.
 Run one instance of the server, or messages are sent twice.
+The customer's `DRIVER_ASSIGNED`, `TRIP_STARTED` and `TRIP_COMPLETED` carry `service` (`RIDE` or `PARCEL`) in `data`, so the app can word them for a parcel.
+
+A notification is also sent to the user's open app at once, on the live-events socket: `{type: "notification.new", id, kind, data}` (`kind` is the notification type, `data` as in the list). The apps write the wording from `kind` and `data`. Document reviews send `DOCUMENT_APPROVED` and `DOCUMENT_REJECTED` (`documentType`).
+
+## Driver earnings
+
+`GET /api/driver/earnings?range=week|month`: `today`, `week` (last 7 days) and `month` (last 30) as `{trips, earnings}` (fare less commission of completed trips), `days` (the selected range, oldest first, one entry per server day with `trips`, `earnings`, `cash`, `online`), `cashTotal`, `onlineTotal` and `commissionOwed`.
 
 ## Wallet
 
@@ -110,7 +122,7 @@ most what it owes), adjustment. Nothing is ever edited or deleted.
 
 ## Online payment
 
-The customer picks the method with the request (`paymentMethod`: `cash`, `stripe`, `myfatoorah`); the trip keeps it. Only methods enabled for the country **and** with account keys are offered.
+The customer picks the method with the request (`paymentMethod`: `cash`, `stripe`, `myfatoorah`); the trip keeps it. Only methods enabled for the country **and** with account keys are offered (`paymentMethods` in `/api/public/config`, named as the gateway names them: "Card (Visa, Mastercard)", "mada / Apple Pay"). A paid payment keeps the `brand` the provider reports (`visa`, `MADA`, `Apple Pay`...), shown in the dashboard.
 
 1. The trip completes. The driver is free at once; the customer cannot request again until it is paid (`unpaid` in `/api/customer/current`).
 2. `POST /api/customer/trips/{id}/pay` returns the provider's page. One checkout per trip is open at a time.

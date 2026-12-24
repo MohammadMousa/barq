@@ -172,7 +172,7 @@ public class DriverService {
         jdbc.update("UPDATE driver_profiles SET status = ?, review_note = ? WHERE user_id = ?", status, reason, driverId);
         // A running trip is left to finish; no new work reaches a driver who is not approved.
         if (!"APPROVED".equals(status)) setOnline(driverId, false, null);
-        audit.record(adminId, "DRIVER_" + status, "driver " + driverId);
+        audit.record(adminId, "DRIVER_" + status, AuditService.Subject.DRIVER, driverId, null, null, reason);
         if (!"PENDING".equals(status)) notifications.driver(driverId, NotificationType.valueOf("ACCOUNT_" + status));
         events.driver(driverId, "profile.updated");
         return new LinkedHashMap<>(profile(driverId));

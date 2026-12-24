@@ -50,8 +50,8 @@ public class RatingService {
     // The newest finished trip of the last day that this side has not rated yet, or null.
     public Map<String, Object> awaiting(long userId, Role role) {
         boolean driver = role == Role.DRIVER;
-        return jdbc.queryForList("SELECT t.id AS tripId, u.full_name AS name FROM trips t " +
-            "JOIN users u ON u.id = t." + (driver ? "customer_id" : "driver_id") +
+        return jdbc.queryForList("SELECT t.id AS tripId, u.full_name AS name, r.service AS service FROM trips t " +
+            "JOIN ride_requests r ON r.id = t.request_id JOIN users u ON u.id = t." + (driver ? "customer_id" : "driver_id") +
             " WHERE t." + (driver ? "driver_id" : "customer_id") + " = ? AND t.status = 'COMPLETED' " +
             (driver ? "AND (t.cash_confirmed_at IS NOT NULL OR t.payment_method <> 'cash') " : "") +
             "AND t.completed_at > CURRENT_TIMESTAMP(3) - INTERVAL 1 DAY " +
@@ -76,6 +76,6 @@ public class RatingService {
         if (jdbc.queryForList("SELECT 1 FROM ratings WHERE id = ?", ratingId).isEmpty())
             throw new ApiException(404, "NOT_FOUND", "No such rating");
         jdbc.update("UPDATE ratings SET hidden = ? WHERE id = ?", hidden, ratingId);
-        audit.record(adminId, hidden ? "RATING_HIDDEN" : "RATING_RESTORED", "rating " + ratingId);
+        audit.record(adminId, hidden ? "RATING_HIDDEN" : "RATING_RESTORED", AuditService.Subject.RATING, ratingId);
     }
 }

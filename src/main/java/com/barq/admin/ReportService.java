@@ -145,7 +145,7 @@ public class ReportService {
             jdbc.update("UPDATE offers SET status = 'WITHDRAWN' WHERE driver_id = ? AND status = 'PENDING'", userId);
             jdbc.update("UPDATE ride_requests SET status = 'CANCELLED' WHERE customer_id = ? AND status = 'OPEN'", userId);
         }
-        audit.record(adminId, "USER_" + status, "user " + userId);
+        audit.record(adminId, "USER_" + status, AuditService.Subject.USER, userId);
     }
 
     public List<Map<String, Object>> openRequests() {
@@ -196,29 +196,37 @@ public class ReportService {
         return out;
     }
 
-    private static final java.util.regex.Pattern AUDIT_PERSON = java.util.regex.Pattern.compile("^(?:driver|user) (\\d+)");
-    private static final java.util.regex.Pattern AUDIT_RATING = java.util.regex.Pattern.compile("^rating (\\d+)");
 
     /** The newest entries, with the person or rating in the details named, so the dashboard need not show ids. */
+    // Newest first. Each entry has an action code and what it was about; screens word it in their language.
     public List<Map<String, Object>> audit() {
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT a.id, a.action, a.details, a.created_at AS createdAt, " +
-            "COALESCE(u.username, u.full_name, u.phone) AS actor FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id " +
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT a.id, a.action, a.details, a.subject_type AS subjectType, " +
+            "a.subject_id AS subjectId, a.amount, a.currency, a.note, a.created_at AS createdAt, " +
+            "COALESCE(u.full_name, u.username, u.phone) AS actor FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id " +
             "ORDER BY a.created_at DESC, a.id DESC LIMIT 300");
         for (Map<String, Object> row : rows) {
-            String details = row.get("details") == null ? "" : row.get("details").toString();
-            java.util.regex.Matcher person = AUDIT_PERSON.matcher(details);
-            java.util.regex.Matcher rating = AUDIT_RATING.matcher(details);
-            if (person.find()) {
-                jdbc.queryForList("SELECT full_name FROM users WHERE id = ?", Long.parseLong(person.group(1)))
+            Object type = row.get("subjectType"), id = row.get("subjectId");
+            if (type == null || id == null) continue;
+            long subjectId = ((Number) id).longValue();
+            switch (type.toString()) {
+                case "DRIVER", "CUSTOMER", "USER" -> jdbc.queryForList("SELECT full_name FROM users WHERE id = ?", subjectId)
                     .stream().findFirst().ifPresent(u -> row.put("subject", u.get("full_name")));
-            } else if (rating.find()) {
-                jdbc.queryForList("SELECT r.stars, rater.full_name AS rater, ratee.full_name AS ratee FROM ratings r " +
-                    "JOIN users rater ON rater.id = r.rater_id JOIN users ratee ON ratee.id = r.ratee_id WHERE r.id = ?",
-                    Long.parseLong(rating.group(1))).stream().findFirst().ifPresent(r -> {
+                case "RATING" -> jdbc.queryForList("SELECT r.stars, rater.full_name AS rater, ratee.full_name AS ratee FROM ratings r " +
+                    "JOIN users rater ON rater.id = r.rater_id JOIN users ratee ON ratee.id = r.ratee_id WHERE r.id = ?", subjectId)
+                    .stream().findFirst().ifPresent(r -> {
                         row.put("stars", r.get("stars"));
                         row.put("rater", r.get("rater"));
                         row.put("ratee", r.get("ratee"));
                     });
+                case "PAYMENT" -> jdbc.queryForList("SELECT u.full_name FROM payments p JOIN trips t ON t.id = p.trip_id " +
+                    "JOIN users u ON u.id = t.customer_id WHERE p.id = ?", subjectId)
+                    .stream().findFirst().ifPresent(u -> row.put("subject", u.get("full_name")));
+                case "REFUND" -> jdbc.queryForList("SELECT u.full_name FROM refunds f JOIN payments p ON p.id = f.payment_id " +
+                    "JOIN trips t ON t.id = p.trip_id JOIN users u ON u.id = t.customer_id WHERE f.id = ?", subjectId)
+                    .stream().findFirst().ifPresent(u -> row.put("subject", u.get("full_name")));
+                case "TRIP" -> jdbc.queryForList("SELECT u.full_name FROM trips t JOIN users u ON u.id = t.customer_id WHERE t.id = ?", subjectId)
+                    .stream().findFirst().ifPresent(u -> row.put("subject", u.get("full_name")));
+                default -> { }
             }
         }
         return rows;

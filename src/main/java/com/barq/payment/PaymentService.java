@@ -131,22 +131,22 @@ public class PaymentService {
         if (!List.of("INITIATED", "PROCESSING", "FAILED").contains(p.status())) return PaymentProvider.Status.PAID;
         if (p.providerRef() == null) return PaymentProvider.Status.FAILED;
         var check = methods.provider(p.provider()).check(p.providerRef(), p.reference(), p.amount(), p.currency(), decimals());
-        if (check.status() == PaymentProvider.Status.PAID) settle(p, check.paymentRef());
+        if (check.status() == PaymentProvider.Status.PAID) settle(p, check.paymentRef(), check.brand());
         else if (check.status() == PaymentProvider.Status.FAILED) fail(p.id());
         return check.status();
     }
 
     // Records the money once. A payment for a trip already settled another way is kept and flagged for refund.
-    private void settle(Payment p, String paymentRef) {
+    private void settle(Payment p, String paymentRef, String brand) {
         tx.executeWithoutResult(status -> {
             var trip = jdbc.queryForMap("SELECT customer_id, driver_id, fare, commission_amount, currency, payment_method, paid_at " +
                 "FROM trips WHERE id = ? FOR UPDATE", p.tripId());
-            if (jdbc.update("UPDATE payments SET status = 'PAID', paid_at = CURRENT_TIMESTAMP(3), provider_payment_ref = ? " +
-                    "WHERE id = ? AND status IN ('INITIATED','PROCESSING','FAILED')", paymentRef, p.id()) == 0) return;
+            if (jdbc.update("UPDATE payments SET status = 'PAID', paid_at = CURRENT_TIMESTAMP(3), provider_payment_ref = ?, brand = ? " +
+                    "WHERE id = ? AND status IN ('INITIATED','PROCESSING','FAILED')", paymentRef, brand, p.id()) == 0) return;
             long driverId = ((Number) trip.get("driver_id")).longValue(), customerId = ((Number) trip.get("customer_id")).longValue();
             if (!p.provider().equals(trip.get("payment_method")) || trip.get("paid_at") != null) {
                 jdbc.update("UPDATE payments SET needs_refund = TRUE WHERE id = ?", p.id());
-                audit.record(null, "PAYMENT_NEEDS_REFUND", "payment " + p.id() + ", trip " + p.tripId());
+                audit.record(null, "PAYMENT_NEEDS_REFUND", AuditService.Subject.PAYMENT, p.id());
                 return;
             }
             jdbc.update("UPDATE trips SET paid_at = CURRENT_TIMESTAMP(3) WHERE id = ?", p.tripId());
@@ -182,7 +182,7 @@ public class PaymentService {
             jdbc.update("UPDATE trips SET payment_method = 'cash', cash_confirmed_at = CURRENT_TIMESTAMP(3) WHERE id = ?", tripId);
             ledger.recordCashTrip(driverId, tripId, (BigDecimal) trip.get("fare"), (BigDecimal) trip.get("commission_amount"),
                 (String) trip.get("currency"));
-            audit.record(driverId, "PAID_CASH_INSTEAD", "trip " + tripId);
+            audit.record(driverId, "PAID_CASH_INSTEAD", AuditService.Subject.TRIP, tripId);
             notifications.customer(customerId, NotificationType.PAYMENT_CONFIRMED,
                 "tripId", tripId, "amount", trip.get("fare"), "currency", trip.get("currency"));
             events.customer(customerId, "trip.updated", "tripId", tripId);
@@ -211,6 +211,12 @@ public class PaymentService {
         throw new ApiException(404, "NOT_FOUND", "No such payment");
     }
 
+    // The language the customer who owes this payment uses.
+    public String customerLanguage(String reference) {
+        return jdbc.queryForList("SELECT u.language FROM payments p JOIN trips t ON t.id = p.trip_id JOIN users u ON u.id = t.customer_id " +
+            "WHERE p.reference = ?", String.class, reference).stream().findFirst().orElse("en");
+    }
+
     public void notified(String provider, String providerRef) {
         for (Payment p : find("provider = ? AND provider_ref = ?", provider, providerRef)) verify(p.id());
     }
@@ -227,7 +233,7 @@ public class PaymentService {
 
     public List<Map<String, Object>> list() {
         var payments = jdbc.queryForList("SELECT p.id, p.trip_id AS tripId, p.provider, p.provider_ref AS providerRef, p.amount, " +
-            "p.currency, p.status, p.needs_refund AS needsRefund, p.created_at AS createdAt, p.paid_at AS paidAt, " +
+            "p.currency, p.brand, p.status, p.needs_refund AS needsRefund, p.created_at AS createdAt, p.paid_at AS paidAt, " +
             "c.full_name AS customerName, d.full_name AS driverName, " +
             "(SELECT COALESCE(SUM(f.amount), 0) FROM refunds f WHERE f.payment_id = p.id AND f.status <> 'FAILED') AS refunded " +
             "FROM payments p JOIN trips t ON t.id = p.trip_id JOIN users c ON c.id = t.customer_id " +
@@ -258,7 +264,7 @@ public class PaymentService {
             boolean driverPays = chargeDriver && !Boolean.TRUE.equals(rows.get(0).get("needs_refund"));
             jdbc.update("INSERT INTO refunds (payment_id, amount, charge_driver, reason, idempotency_key, created_by) VALUES (?,?,?,?,?,?)",
                 paymentId, amount, driverPays, why, key, adminId);
-            audit.record(adminId, "REFUND_REQUESTED", "payment " + paymentId + ", " + amount + (driverPays ? ", from driver" : "") + ": " + why);
+            audit.record(adminId, "REFUND_REQUESTED", AuditService.Subject.PAYMENT, paymentId, amount, settings.activeCountry().currency(), why);
             return jdbc.queryForObject("SELECT id FROM refunds WHERE idempotency_key = ?", Long.class, key);
         });
         if (refundId == null) return;   // the same submission again
@@ -276,7 +282,7 @@ public class PaymentService {
     public void resolve(long adminId, long refundId, boolean succeeded) {
         if (jdbc.queryForList("SELECT 1 FROM refunds WHERE id = ? AND status = 'PENDING'", refundId).isEmpty())
             throw new ApiException(409, "WRONG_STATE", "This refund is not waiting");
-        audit.record(adminId, "REFUND_RESOLVED", "refund " + refundId + (succeeded ? ": made" : ": not made"));
+        audit.record(adminId, "REFUND_RESOLVED", AuditService.Subject.REFUND, refundId, null, null, succeeded ? "SUCCEEDED" : "FAILED");
         finish(refundId, succeeded);
     }
 

@@ -63,6 +63,7 @@ class RatingAndNotificationTest extends RideFlowTestSupport {
         Person customer = person(Role.CUSTOMER), driver = onlineDriver();
         long tripId = completedTrip(customer, driver);
         assertEquals(tripId, ok("GET", "/api/customer/current", customer, null).path("toRate").path("tripId").asLong());
+        assertEquals("RIDE", ok("GET", "/api/customer/current", customer, null).path("toRate").path("service").asText());
         assertEquals(tripId, ok("GET", "/api/driver/current", driver, null).path("toRate").path("tripId").asLong());
 
         assertEquals(400, call("POST", "/api/customer/trips/" + tripId + "/rating", customer, Map.of("stars", 6)).status());
@@ -96,6 +97,9 @@ class RatingAndNotificationTest extends RideFlowTestSupport {
         assertTrue(forCustomer.containsAll(List.of("REQUEST_CREATED", "OFFER_RECEIVED", "DRIVER_ASSIGNED", "DRIVER_APPROACHING",
             "DRIVER_ARRIVED", "TRIP_STARTED", "TRIP_COMPLETED", "PAYMENT_CONFIRMED")), forCustomer.toString());
         assertEquals(1, Collections.frequency(forCustomer, "DRIVER_APPROACHING"), "told once");
+        for (JsonNode n : ok("GET", "/api/notifications", customer, null).path("items"))
+            if (List.of("DRIVER_ASSIGNED", "TRIP_STARTED", "TRIP_COMPLETED").contains(n.path("type").asText()))
+                assertEquals("RIDE", n.path("data").path("service").asText(), n.toString());
         assertTrue(types(driver).containsAll(List.of("ACCOUNT_APPROVED", "NEW_REQUEST", "OFFER_ACCEPTED", "PAYMENT_CONFIRMED")));
 
         notifications.deliver();

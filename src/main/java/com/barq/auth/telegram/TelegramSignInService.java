@@ -51,13 +51,11 @@ public class TelegramSignInService {
     private final RateLimiter perPhone = new RateLimiter(5, Duration.ofHours(1));
     private final RateLimiter overall = new RateLimiter(300, Duration.ofHours(1));
 
-    // Only when barq.demo.enabled is on: numbers on the fictional range sign in with a fixed code and no Telegram.
-    @Value("${barq.demo.enabled:false}")
-    private boolean demo;
-    @Value("${barq.demo.code:123456}")
-    private String demoCode;
-    @Value("${barq.demo.phone-prefix:+96655500}")
-    private String demoPrefix;
+    // For a staging system: numbers starting with the prefix sign in with a fixed code and no Telegram. Off when the prefix is empty.
+    @Value("${barq.sign-in.fixed-code-prefix:}")
+    private String fixedPrefix;
+    @Value("${barq.sign-in.fixed-code:}")
+    private String fixedCode;
 
     private final Map<String, Request> byId = new ConcurrentHashMap<>();
     private final Map<String, Request> byLink = new ConcurrentHashMap<>();
@@ -91,7 +89,7 @@ public class TelegramSignInService {
 
     public Started start(Role role, String language, String phone, String visitor) {
         String wanted = PhoneNumbers.normalize(phone, settings.activeCountry().callingCode());
-        if (isDemoNumber(wanted)) return startDemo(role, language, wanted);
+        if (isFixedCodeNumber(wanted)) return startFixedCode(role, language, wanted);
         requireOn();
         purge();
         check(perVisitor, "v:" + visitor);
@@ -118,12 +116,12 @@ public class TelegramSignInService {
         return new Started(r.id, "https://t.me/" + bot + "?start=" + r.link, REQUEST_LIFE.toSeconds(), sent);
     }
 
-    private boolean isDemoNumber(String phone) {
-        return demo && phone != null && phone.startsWith(demoPrefix);
+    private boolean isFixedCodeNumber(String phone) {
+        return !fixedPrefix.isBlank() && !fixedCode.isBlank() && phone != null && phone.startsWith(fixedPrefix);
     }
 
     // The code is already "sent": the app goes straight to asking for it.
-    private Started startDemo(Role role, String language, String phone) {
+    private Started startFixedCode(Role role, String language, String phone) {
         purge();
         Request r = new Request();
         r.id = token(24);
@@ -134,11 +132,11 @@ public class TelegramSignInService {
         r.expires = r.created.plus(REQUEST_LIFE);
         r.wantedPhone = phone;
         r.phone = phone;
-        r.codeHash = hash(r.id, demoCode);
+        r.codeHash = hash(r.id, fixedCode);
         r.codeExpires = r.expires;
         byId.put(r.id, r);
         byLink.put(r.link, r);
-        return new Started(r.id, "https://t.me/barq_demo", REQUEST_LIFE.toSeconds(), true);
+        return new Started(r.id, "https://telegram.org", REQUEST_LIFE.toSeconds(), true);
     }
 
     // Sends the code at once when the number has a linked chat. False: the customer has to open the bot.
@@ -165,7 +163,7 @@ public class TelegramSignInService {
     // Checks the code. A right one is accepted once; the fifth wrong one ends the request.
     public Proven verify(String requestId, String code) {
         Request r = requestId == null ? null : byId.get(requestId);
-        if (!(demo && r != null && isDemoNumber(r.phone))) requireOn();
+        if (!(r != null && isFixedCodeNumber(r.phone))) requireOn();
         if (r == null) throw gone();
         synchronized (r) {
             if (r.used || r.expires.isBefore(Instant.now())) throw gone();

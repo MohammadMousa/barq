@@ -92,7 +92,7 @@ public class ConfigAdminService {
                     "UNION ALL SELECT 1 FROM ride_requests WHERE status = 'OPEN' AND expires_at > CURRENT_TIMESTAMP(3) LIMIT 1").isEmpty())
                 throw new ApiException(409, "TRIPS_RUNNING", "Wait until no request or trip is running");
             jdbc.update("UPDATE settings SET value = ? WHERE `key` = ?", value, key);
-            audit.record(adminId, "SETTING_CHANGED", key + ": " + old + " -> " + value);
+            audit.record(adminId, "SETTING_CHANGED", AuditService.Subject.SETTING, null, null, null, key + ": " + old + " -> " + value);
         }
     }
 
@@ -123,7 +123,7 @@ public class ConfigAdminService {
         if (jdbc.update("UPDATE fare_rules SET base_fare = ?, per_km = ?, minimum_fare = ?, min_ratio = ?, max_ratio = ?, debt_limit = ? " +
             "WHERE country_code = ?", r.baseFare(), r.perKm(), r.minimumFare(), r.minRatio(), r.maxRatio(), r.debtLimit(), country) == 0)
             throw new ApiException(404, "NOT_FOUND", "No such country");
-        audit.record(adminId, "FARE_RULE_CHANGED", country + ": " + r);
+        audit.record(adminId, "FARE_RULE_CHANGED", AuditService.Subject.SETTING, null, null, null, country + ": " + r);
     }
 
     @Transactional
@@ -138,7 +138,7 @@ public class ConfigAdminService {
         jdbc.update("DELETE FROM country_payment_methods WHERE method_key = ?", key);
         for (String c : body.countries().stream().distinct().toList())
             jdbc.update("INSERT INTO country_payment_methods (country_code, method_key) VALUES (?,?)", c, key);
-        audit.record(adminId, "PAYMENT_METHOD_CHANGED", key + ": " + body);
+        audit.record(adminId, "PAYMENT_METHOD_CHANGED", AuditService.Subject.SETTING, null, null, null, key + ": " + body);
     }
 
     // Entries are switched off, never deleted: past requests and documents refer to them.
@@ -163,7 +163,7 @@ public class ConfigAdminService {
                 key, en, ar, Boolean.TRUE.equals(item.required()), enabled);
             default -> throw new ApiException(404, "NOT_FOUND", "No such list");
         }
-        audit.record(adminId, "CONFIG_CHANGED", list + " " + key + ": " + item);
+        audit.record(adminId, "CONFIG_CHANGED", AuditService.Subject.SETTING, null, null, null, list + " " + key + ": " + item);
     }
 
     private static String name(String s) {

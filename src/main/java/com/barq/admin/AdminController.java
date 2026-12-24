@@ -18,8 +18,10 @@ public class AdminController {
     private final SessionService sessions;
     private final ReportService reports;
     private final ConfigAdminService config;
+    private final InsightsService insights;
 
-    public AdminController(SessionService sessions, ReportService reports, ConfigAdminService config) {
+    public AdminController(SessionService sessions, ReportService reports, ConfigAdminService config, InsightsService insights) {
+        this.insights = insights;
         this.sessions = sessions;
         this.reports = reports;
         this.config = config;
@@ -34,6 +36,13 @@ public class AdminController {
                                         @RequestParam(required = false) String from, @RequestParam(required = false) String to) {
         admin(auth);
         return reports.overview(from, to);
+    }
+
+    @GetMapping("/insights")
+    public Map<String, Object> insights(@RequestHeader(value = "Authorization", required = false) String auth,
+                                        @RequestParam(required = false) String from, @RequestParam(required = false) String to) {
+        admin(auth);
+        return insights.insights(from, to);
     }
 
     @GetMapping("/customers")

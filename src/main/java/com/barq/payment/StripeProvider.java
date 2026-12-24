@@ -18,6 +18,7 @@ import java.time.Duration;
 
 // Stripe Checkout, through its HTTP API.
 @Component
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "barq.payments.simulated", havingValue = "false", matchIfMissing = true)
 public class StripeProvider implements PaymentProvider {
 
     private static final Logger log = LoggerFactory.getLogger(StripeProvider.class);

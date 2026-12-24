@@ -9,14 +9,14 @@ Java 17, Spring Boot, MySQL 8, Flyway, `JdbcTemplate` (no JPA). Plain controller
 | `auth`, `auth/telegram` | sessions (opaque bearer tokens, stored hashed), admin login, Telegram bot sign-in and alerts |
 | `config` | settings, countries, payment methods, public config, CORS |
 | `ride` | `MarketplaceService` (requests, offers, acceptance, expiry), `TripService` (trip states, codes, cancel, cash), fares, routes |
-| `driver` | driver profile, availability, location, documents and review |
+| `driver` | driver profile, availability, location, documents and review, earnings by day |
 | `ledger` | the driver wallet: every money movement |
-| `payment` | provider interface, Stripe, MyFatoorah, checkout/verify/refund, webhooks |
+| `payment` | provider interface, Stripe, MyFatoorah, checkout/verify/refund, webhooks, the return page (`PaymentPage`, with the bundled Readex Pro and IBM Plex Sans Arabic fonts) |
 | `geo` | address search |
 | `notify` | stored notifications and their delivery |
 | `rating` | ratings both ways |
 | `realtime` | the `/ws` socket and `Events` |
-| `admin`, `audit` | dashboard reads and configuration writes, audit log |
+| `admin`, `audit` | dashboard reads and configuration writes, insights (`InsightsService`), audit log (action code, subject, amount, note) |
 | `common` | errors (`ApiException` → `{error,message}`), phone numbers, rate limit, deadlock retry |
 
 ## Data

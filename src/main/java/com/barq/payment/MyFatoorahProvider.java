@@ -19,6 +19,7 @@ import java.util.Map;
 // MyFatoorah's hosted payment page (v2 API). Amounts are given in the trip's currency with DisplayCurrencyIso; without
 // that exact field MyFatoorah reads them in the account's own currency, which for a Kuwaiti account is many times more.
 @Component
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "barq.payments.simulated", havingValue = "false", matchIfMissing = true)
 public class MyFatoorahProvider implements PaymentProvider {
 
     private static final Logger log = LoggerFactory.getLogger(MyFatoorahProvider.class);
@@ -86,7 +87,8 @@ public class MyFatoorahProvider implements PaymentProvider {
                     log.error("MyFatoorah invoice {} is paid but does not match the payment", providerRef);
                     return Check.of(Status.UNKNOWN);
                 }
-                return new Check(Status.PAID, providerRef);
+                String gateway = data.path("InvoiceTransactions").path(0).path("PaymentGateway").asText(null);
+                return new Check(Status.PAID, providerRef, gateway == null || gateway.isBlank() ? null : gateway);
             }
             // A declined card leaves the invoice pending, so the customer can try again on the same page.
             return Check.of("Pending".equalsIgnoreCase(status) ? Status.PENDING : Status.FAILED);

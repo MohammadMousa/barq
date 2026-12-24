@@ -10,7 +10,7 @@ import java.util.Map;
 @Repository
 public class SettingsRepository {
 
-    public record Country(String code, Map<String, String> name, String currency, int currencyDecimals, String callingCode) {}
+    public record Country(String code, Map<String, String> name, String currency, int currencyDecimals, String callingCode, String timezone) {}
 
     public record PaymentMethod(String key, Map<String, String> name, boolean online) {}
 
@@ -24,7 +24,7 @@ public class SettingsRepository {
         return jdbc.queryForObject(
             "SELECT c.* FROM countries c JOIN settings s ON s.value = c.code WHERE s.`key` = 'active_country'",
             (rs, i) -> new Country(rs.getString("code"), Map.of("en", rs.getString("name_en"), "ar", rs.getString("name_ar")),
-                rs.getString("currency"), rs.getInt("currency_decimals"), rs.getString("calling_code")));
+                rs.getString("currency"), rs.getInt("currency_decimals"), rs.getString("calling_code"), rs.getString("timezone")));
     }
 
     public List<PaymentMethod> paymentMethods(String countryCode) {

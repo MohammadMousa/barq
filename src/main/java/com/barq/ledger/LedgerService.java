@@ -123,7 +123,7 @@ public class LedgerService {
             throw ApiException.invalid("amount must be positive and no more than what is owed to the driver (" + payable + ")");
         jdbc.update("INSERT INTO ledger_entries (driver_id, type, amount, currency, created_by, note, idempotency_key) " +
             "VALUES (?, 'PAYOUT', ?, ?, ?, ?, ?)", driverId, amount.negate(), country.currency(), adminId, note, key);
-        audit.record(adminId, "PAYOUT_RECORDED", "driver " + driverId + ", " + amount + " " + country.currency());
+        audit.record(adminId, "PAYOUT_RECORDED", AuditService.Subject.DRIVER, driverId, amount, country.currency(), note);
         events.driver(driverId, "wallet.updated");
         notifications.driver(driverId, NotificationType.PAYOUT_RECORDED, "amount", amount, "currency", country.currency());
         return wallet(driverId);
@@ -150,7 +150,7 @@ public class LedgerService {
         }
         jdbc.update("INSERT INTO ledger_entries (driver_id, type, amount, currency, created_by, note, idempotency_key) " +
             "VALUES (?, 'ADJUSTMENT', ?, ?, ?, ?, ?)", driverId, amount, country.currency(), adminId, reason, key);
-        audit.record(adminId, "BALANCE_ADJUSTED", "driver " + driverId + ", " + amount + " " + country.currency() + ": " + reason);
+        audit.record(adminId, "BALANCE_ADJUSTED", AuditService.Subject.DRIVER, driverId, amount, country.currency(), reason);
         events.driver(driverId, "wallet.updated");
         notifications.driver(driverId, NotificationType.BALANCE_ADJUSTED, "amount", amount, "currency", country.currency());
         return wallet(driverId);
@@ -177,7 +177,7 @@ public class LedgerService {
             throw ApiException.invalid("amount must be positive and no more than the debt (" + debt.max(BigDecimal.ZERO) + ")");
         jdbc.update("INSERT INTO ledger_entries (driver_id, type, amount, currency, created_by, note, idempotency_key) " +
             "VALUES (?, 'SETTLEMENT', ?, ?, ?, ?, ?)", driverId, amount, country.currency(), adminId, note, key);
-        audit.record(adminId, "COMMISSION_SETTLED", "driver " + driverId + ", " + amount + " " + country.currency());
+        audit.record(adminId, "COMMISSION_SETTLED", AuditService.Subject.DRIVER, driverId, amount, country.currency(), note);
         events.driver(driverId, "wallet.updated");
         notifications.driver(driverId, NotificationType.SETTLEMENT_RECORDED, "amount", amount, "currency", country.currency());
         return wallet(driverId);

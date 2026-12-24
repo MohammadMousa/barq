@@ -20,8 +20,11 @@ public class AuthController {
 
     public record ProfileRequest(String fullName, String language) {}
 
+    @org.springframework.beans.factory.annotation.Value("${barq.audit.sign-ins:true}")
+    private boolean auditSignIns;
+
     // Every attempt counts; a right password clears the username's count.
-    // The demo profile raises both, because a recording logs in again and again from one address.
+    // Both limits can be raised for a deployment where one address logs in often.
     @org.springframework.beans.factory.annotation.Value("${barq.auth.login-attempts-per-username:5}")
     private int perUsernameMax;
     @org.springframework.beans.factory.annotation.Value("${barq.auth.login-attempts-per-address:20}")
@@ -69,7 +72,7 @@ public class AuthController {
 
         perUsername.reset(key);
         String token = sessions.create(user.get().id(), Role.ADMIN, request.appVersion());
-        audit.record(user.get().id(), "ADMIN_LOGIN", null);
+        if (auditSignIns) audit.record(user.get().id(), "ADMIN_LOGIN", null);
         return new AuthResponse(token, AuthResponse.Me.of(user.get(), Role.ADMIN), false);
     }
 

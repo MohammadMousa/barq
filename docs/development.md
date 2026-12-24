@@ -38,6 +38,14 @@ flutter build apk --debug --dart-define=BARQ_API_URL=http://<LAN address>:8083
 adb install -r build/app/outputs/flutter-apk/app-debug.apk
 ```
 
+## Settings worth knowing
+
+- `barq.sign-in.fixed-code-prefix` and `barq.sign-in.fixed-code`: numbers starting with the prefix sign in with the fixed code and need no Telegram (for a staging system; empty = off).
+- `barq.audit.sign-ins` (default true): record administrator sign-ins in the audit log.
+- `barq.auth.login-attempts-per-username` and `...-per-address` (5 and 20 per 15 minutes): raise them where one address signs in often.
+- `barq.payments.simulated` (default false): true leaves out the Stripe and MyFatoorah beans, so another `PaymentProvider` can be supplied.
+- `countries.timezone`: reports (peak hours, weeks) use the country's own time zone.
+
 ## Traps
 
 - `docker compose build` downloads Maven libraries: on a "name resolution" failure, run it again.

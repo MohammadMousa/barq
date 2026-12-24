@@ -10,9 +10,14 @@ public interface PaymentProvider {
 
     enum Status { PAID, PENDING, FAILED, UNKNOWN }
 
-    record Check(Status status, String paymentRef) {
-        static Check of(Status status) {
-            return new Check(status, null);
+    // brand: how the customer paid as the provider names it (for example "MADA" or "VISA"), when it says.
+    record Check(Status status, String paymentRef, String brand) {
+        public Check(Status status, String paymentRef) {
+            this(status, paymentRef, null);
+        }
+
+        public static Check of(Status status) {
+            return new Check(status, null, null);
         }
     }
 

@@ -323,7 +323,7 @@ public class MarketplaceService {
             events.customer(number(o.get("customer_id")), "offer.closed", "requestId", o.get("requestId"), "offerId", o.get("id"));
         events.driver(driverId, "trip.updated", "tripId", tripId);
         notifications.driver(driverId, NotificationType.OFFER_ACCEPTED, "tripId", tripId, "price", fare, "currency", request.get("currency"));
-        notifications.customer(customerId, NotificationType.DRIVER_ASSIGNED, "tripId", tripId);
+        notifications.customer(customerId, NotificationType.DRIVER_ASSIGNED, "tripId", tripId, "service", request.get("service"));
         return tripId;
     }
 
@@ -364,7 +364,7 @@ public class MarketplaceService {
     }
 
     private Map<String, Object> lockOpenRequest(long requestId) {
-        var rows = jdbc.queryForList("SELECT customer_id, currency, min_price, max_price, payment_method FROM ride_requests " +
+        var rows = jdbc.queryForList("SELECT customer_id, currency, min_price, max_price, payment_method, service FROM ride_requests " +
             "WHERE id = ? AND status = 'OPEN' AND expires_at > CURRENT_TIMESTAMP(3) FOR UPDATE", requestId);
         if (rows.isEmpty()) throw new ApiException(409, "REQUEST_CLOSED", "This request is no longer open");
         return rows.get(0);

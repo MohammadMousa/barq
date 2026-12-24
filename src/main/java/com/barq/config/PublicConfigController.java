@@ -20,9 +20,9 @@ public class PublicConfigController {
     private final PaymentMethods payments;
     private final AddressSearch addresses;
 
-    // The demo profile signs in with a fixed code instead of Telegram.
-    @Value("${barq.demo.enabled:false}")
-    private boolean demo;
+    // Sign-in with a fixed code (see TelegramSignInService) needs no Telegram bot.
+    @Value("${barq.sign-in.fixed-code-prefix:}")
+    private String fixedPrefix;
 
     public PublicConfigController(SettingsRepository settings, TelegramClient telegram, PaymentMethods payments,
                                   AddressSearch addresses) {
@@ -45,6 +45,6 @@ public class PublicConfigController {
             "languages", List.of(settings.value("languages").split(",")),
             "paymentMethods", payments.available(country.code()),
             "addressSearch", addresses.enabled(),
-            "telegramSignIn", telegram.enabled() || demo);
+            "telegramSignIn", telegram.enabled() || !fixedPrefix.isBlank());
     }
 }

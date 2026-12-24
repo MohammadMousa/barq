@@ -267,23 +267,37 @@ class RideFlowTest extends RideFlowTestSupport {
         offer(driver, request(customer), 30);
     }
 
+    private final java.util.concurrent.atomic.AtomicBoolean notified = new java.util.concurrent.atomic.AtomicBoolean();
+
     @Test
     void eventsReachTheRightUsersOverTheSocket() throws Exception {
         Person customer = person(Role.CUSTOMER), driver = onlineDriver();
         var driverEvents = listen(driver);
         var customerEvents = listen(customer);
+        notified.set(false);
 
         long requestId = request(customer);
-        assertEquals("request.new", next(driverEvents).path("type").asText());
+        assertEquals("request.new", nextEvent(driverEvents).path("type").asText());
         offer(driver, requestId, 30);
-        var offerEvent = next(customerEvents);
+        var offerEvent = nextEvent(customerEvents);
         assertEquals("offer.new", offerEvent.path("type").asText());
         assertEquals(requestId, offerEvent.path("requestId").asLong());
         ok("POST", "/api/customer/offers/" + offerEvent.path("offerId").asLong() + "/accept", customer, null);
-        assertEquals("trip.updated", next(driverEvents).path("type").asText());
+        assertEquals("trip.updated", nextEvent(driverEvents).path("type").asText());
         ok("PUT", "/api/driver/location", driver, Map.of("lat", lat, "lng", lng));
-        assertEquals("driver.location", next(customerEvents).path("type").asText());
-        assertTrue(driverEvents.isEmpty());
+        assertEquals("driver.location", nextEvent(customerEvents).path("type").asText());
+        assertTrue(driverEvents.stream().allMatch(e -> e.path("type").asText().equals("notification.new")));
+        // What the customer was told arrives in the open app as it is saved.
+        assertTrue(notified.get(), "a notification event arrives for the customer");
+    }
+
+    // The next event that is not a notification; seeing one for the customer is noted.
+    private JsonNode nextEvent(BlockingQueue<JsonNode> queue) throws Exception {
+        while (true) {
+            var event = next(queue);
+            if (!event.path("type").asText().equals("notification.new")) return event;
+            notified.set(true);
+        }
     }
 
     BlockingQueue<JsonNode> listen(Person who) throws Exception {

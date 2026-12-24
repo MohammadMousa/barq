@@ -2,6 +2,8 @@ package com.barq.driver;
 
 import com.barq.audit.AuditService;
 import com.barq.common.ApiException;
+import com.barq.notify.NotificationService;
+import com.barq.notify.NotificationType;
 import com.barq.realtime.Events;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -22,8 +24,10 @@ public class DocumentService {
     private final DriverService drivers;
     private final AuditService audit;
     private final Events events;
+    private final NotificationService notifications;
 
-    public DocumentService(JdbcTemplate jdbc, DriverService drivers, AuditService audit, Events events) {
+    public DocumentService(JdbcTemplate jdbc, DriverService drivers, AuditService audit, Events events, NotificationService notifications) {
+        this.notifications = notifications;
         this.jdbc = jdbc;
         this.drivers = drivers;
         this.audit = audit;
@@ -75,17 +79,19 @@ public class DocumentService {
         if (!"APPROVED".equals(status) && !"REJECTED".equals(status)) throw ApiException.invalid("status must be APPROVED or REJECTED");
         String reason = note == null || note.isBlank() ? null : note.trim();
         if (reason != null && reason.length() > 500) throw ApiException.invalid("note is too long");
-        var rows = jdbc.queryForList("SELECT d.driver_id, t.required, t.name_en FROM driver_documents d " +
+        var rows = jdbc.queryForList("SELECT d.driver_id, d.type_key, t.required, t.name_en FROM driver_documents d " +
             "JOIN document_types t ON t.`key` = d.type_key WHERE d.id = ?", documentId);
         if (rows.isEmpty()) throw new ApiException(404, "NOT_FOUND", "No such document");
         long driverId = ((Number) rows.get(0).get("driver_id")).longValue();
         jdbc.update("UPDATE driver_documents SET status = ?, note = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
             status, reason, adminId, documentId);
-        audit.record(adminId, "DOCUMENT_" + status, "driver " + driverId + ", document " + documentId);
+        audit.record(adminId, "DOCUMENT_" + status, AuditService.Subject.DRIVER, driverId, null, null, (String) rows.get(0).get("type_key"));
         // An approved driver cannot keep working with a required document that was turned down.
         if (status.equals("REJECTED") && Boolean.TRUE.equals(rows.get(0).get("required"))
                 && "APPROVED".equals(drivers.profile(driverId).get("status")))
             drivers.setStatus(adminId, driverId, "NEEDS_INFO", reason != null ? reason : "Upload again: " + rows.get(0).get("name_en"));
+        notifications.driver(driverId, NotificationType.valueOf("DOCUMENT_" + status), "documentType", rows.get(0).get("type_key"),
+            "documentName", rows.get(0).get("name_en"));
         events.driver(driverId, "profile.updated");
     }
 }
