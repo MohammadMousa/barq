@@ -65,5 +65,7 @@ adb install -r build/app/outputs/flutter-apk/app-debug.apk
 - **Rate limits:** `RequestLimitFilter` limits what one address can ask without signing in (240 a minute; 60 for shared trip links).
   Signed-in calls and webhooks are not counted; sign-in has its own limits. Settings `barq.rate-limit.*`. Behind a reverse proxy
   set `server.forward-headers-strategy=framework`, or every visitor looks like the proxy.
-- **Spring Boot:** 3.5.16 (was 3.2.5). The 3.5 line is itself past free support; the next step is 4.x (Spring Framework 7, Jackson 3),
-  a separate, larger migration.
+- **Spring Boot:** 4.2.1 (Spring Framework 7, Jackson 3; was 3.2.5). JSON code uses `tools.jackson.*` (annotations stay in
+  `com.fasterxml.jackson.annotation`); Jackson 3 throws unchecked exceptions and writes a SQL `DATE` as a full instant, so a date
+  column is returned as text (`CAST(... AS CHAR)`). Tests mock with `@MockitoBean`. Actuator health and metrics need
+  `BARQ_MANAGEMENT_PORT`.

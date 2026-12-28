@@ -2,7 +2,7 @@ package com.barq.ride;
 
 import com.barq.auth.Role;
 import com.barq.payment.PaymentService;
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

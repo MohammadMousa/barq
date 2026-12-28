@@ -2,7 +2,7 @@ package com.barq.geo;
 
 import com.barq.common.Geo;
 import com.barq.integration.Integrations;
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -110,7 +110,7 @@ public class OsmMapsProvider implements MapsProvider {
         try {
             if (wait > 0) Thread.sleep(wait);
             last = System.currentTimeMillis();
-            var uri = UriComponentsBuilder.fromHttpUrl(nominatimUrl + "/search").queryParam("format", "jsonv2").queryParam("limit", 6)
+            var uri = UriComponentsBuilder.fromUriString(nominatimUrl + "/search").queryParam("format", "jsonv2").queryParam("limit", 6)
                 .queryParam("countrycodes", country).queryParam("accept-language", lang).queryParam("q", "{q}").build(q);
             var headers = new HttpHeaders();
             headers.set("User-Agent", "Barq/1.0");

@@ -3,9 +3,9 @@ package com.barq.notify;
 import com.barq.auth.Role;
 import com.barq.config.SettingsRepository;
 import com.barq.realtime.Events;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -69,7 +69,7 @@ public class NotificationService {
             var id = keys.getKey();
             if (role == Role.CUSTOMER) events.customer(userId, "notification.new", "id", id, "kind", type.name(), "data", data);
             else events.driver(userId, "notification.new", "id", id, "kind", type.name(), "data", data);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException(e);
         }
     }
@@ -104,7 +104,7 @@ public class NotificationService {
     private Map<String, Object> read(String data) {
         try {
             return json.readValue(data, new TypeReference<LinkedHashMap<String, Object>>() {});
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException(e);
         }
     }

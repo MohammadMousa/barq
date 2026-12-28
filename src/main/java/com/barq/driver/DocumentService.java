@@ -39,7 +39,7 @@ public class DocumentService {
 
     public List<Map<String, Object>> list(long driverId) {
         return jdbc.queryForList("SELECT d.id, d.type_key AS type, d.mime_type AS mimeType, d.size_bytes AS size, d.status, d.note, " +
-            "d.uploaded_at AS uploadedAt, d.expires_on AS expiresOn, t.has_expiry AS hasExpiry FROM driver_documents d " +
+            "d.uploaded_at AS uploadedAt, CAST(d.expires_on AS CHAR) AS expiresOn, t.has_expiry AS hasExpiry FROM driver_documents d " +
             "JOIN document_types t ON t.`key` = d.type_key WHERE d.driver_id = ? ORDER BY d.type_key", driverId);
     }
 

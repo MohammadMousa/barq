@@ -2,7 +2,7 @@ package com.barq.payment;
 
 import com.barq.common.ApiException;
 import com.barq.integration.Integrations;
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;

@@ -3,12 +3,12 @@ package com.barq.ride;
 import com.barq.auth.Role;
 import com.barq.notify.NotificationService;
 import com.barq.notify.PushProvider;
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -20,7 +20,7 @@ import static org.mockito.Mockito.*;
 // Ratings, notifications and payouts. The push service is a stand-in.
 class RatingAndNotificationTest extends RideFlowTestSupport {
 
-    @MockBean PushProvider push;
+    @MockitoBean PushProvider push;
     @Autowired NotificationService notifications;
 
     @BeforeEach

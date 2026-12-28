@@ -1,6 +1,6 @@
 package com.barq.auth.telegram;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.barq.auth.Role;
 import com.barq.auth.otp.OtpChannel;
 import com.barq.auth.otp.OtpCodes;

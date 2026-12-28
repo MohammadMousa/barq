@@ -3,7 +3,7 @@ package com.barq.payment;
 import com.barq.auth.Role;
 import com.barq.auth.SessionService;
 import com.barq.common.ApiException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -92,7 +92,7 @@ public class PaymentController {
     }
 
     // Version 2 of the payment status event: five fields in a fixed order, HMAC-SHA256, base64.
-    private boolean signedByMyFatoorah(com.fasterxml.jackson.databind.JsonNode root, String header) {
+    private boolean signedByMyFatoorah(tools.jackson.databind.JsonNode root, String header) {
         if (header == null || header.isBlank()) return false;
         var d = root.path("Data");
         String signed = "Invoice.Id=" + text(d.path("Invoice").path("Id")) +
@@ -110,7 +110,7 @@ public class PaymentController {
         }
     }
 
-    private static String text(com.fasterxml.jackson.databind.JsonNode n) {
+    private static String text(tools.jackson.databind.JsonNode n) {
         return n.isMissingNode() || n.isNull() ? "" : n.asText();
     }
 

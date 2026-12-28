@@ -2,7 +2,7 @@ package com.barq.realtime;
 
 import com.barq.auth.SessionService;
 import com.barq.common.ApiException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Configuration;
@@ -59,7 +59,7 @@ public class RealtimeSocket extends TextWebSocketHandler {
             var session = sessions.require("Bearer " + token);
             clients.put(socket.getId(), new Client(client.socket(), token, session, client.since()));
             send(client, Map.of("type", "ready"));
-        } catch (ApiException | IOException e) {
+        } catch (ApiException | tools.jackson.core.JacksonException e) {
             socket.close(CloseStatus.POLICY_VIOLATION);
         }
     }
