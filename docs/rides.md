@@ -186,3 +186,23 @@ Webhooks (optional; polling covers development): `/api/payments/webhooks/stripe`
 Settings in the dashboard: `customer_cancel_until` and `driver_cancel_until` (a trip state or `NONE`; never after the start), `languages`, `address_search_enabled`.
 
 Address search uses a Nominatim server (`BARQ_GEOCODING_URL`). The public one is for development only: one request a second, no search-as-you-type.
+
+## Safety: trip sharing, SOS, document expiry
+
+- `POST /api/customer/trips/{id}/share` → `{token, url}`. The customer's own running trip only; the same link is returned again. `url` is
+  `<BARQ_PUBLIC_URL>/api/public/track/<token>`, a small page (English or Arabic by `Accept-Language`) that reads
+  `GET /api/public/trips/{token}` every 10 s without signing in: `status`, `driverFirstName`, `vehicle`, `plate`,
+  `pickupAddress`, `dropoffAddress`, `dropoffLat/Lng`, and the driver's `lat/lng/seenAt` only while the trip runs. No phone numbers,
+  fares or customer name. The link works while the trip runs and for an hour after it ends (404 after).
+- `POST /api/customer/trips/{id}/sos` and `POST /api/driver/trips/{id}/sos`, body `{lat, lng}` (both optional) → `{id}`. Only the
+  person's own running trip (409 `WRONG_STATE` otherwise). One open alert per person per trip: pressing again returns the same id.
+  The administrators are told by email (`barq.email.admin-to`) and by Telegram when `BARQ_TELEGRAM_ALERT_CHAT_ID` is set (a chat
+  the bot can write to). Audit: `SOS_RAISED`, `SOS_RESOLVED`.
+- Admin: `GET /api/admin/sos?onlyOpen=true` (newest first; names and phones of both people, plate, position, status) and
+  `POST /api/admin/sos/{id}/resolve` with an optional `{note}`.
+- Document expiry (V12): `document_types.has_expiry` (identity, licence, registration, insurance). An administrator gives
+  `expiresOn` (`yyyy-mm-dd`, future) in `POST /api/admin/documents/{id}/review` when approving. `documents` lists in the driver and
+  admin responses carry `expiresOn` and `hasExpiry`. Every morning (03:15, `barq.documents.expiry-cron`) `DocumentService.checkExpiry()`
+  notifies the driver `document_expiry_warn_days` (setting, 14) ahead (`DOCUMENT_EXPIRING`: `documentType`, `documentName`, `date`, once),
+  and rejects an expired one with the note `Expired` (`DOCUMENT_EXPIRED`; audit `DOCUMENT_EXPIRED`). If it was a required document the
+  driver goes to `NEEDS_INFO` and gets no requests until a new one is approved. A new upload clears the date.

@@ -71,6 +71,7 @@ public class ConfigAdminService {
                 case "max_trip_km" -> whole(key, value, 1, 2000);
                 case "session_cap" -> whole(key, value, 0, 1000);
                 case "max_stops" -> whole(key, value, 1, 5);
+                case "document_expiry_warn_days" -> whole(key, value, 1, 90);
                 case "platform_name_en", "platform_name_ar" -> {
                     if (value.isBlank() || value.length() > 100) throw ApiException.invalid(key + " must be 1-100 characters");
                 }

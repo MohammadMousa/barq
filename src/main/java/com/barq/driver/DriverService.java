@@ -153,7 +153,7 @@ public class DriverService {
     }
 
     @Transactional
-    public Map<String, Object> setStatus(long adminId, long driverId, String status, String note) {
+    public Map<String, Object> setStatus(Long adminId, long driverId, String status, String note) {
         if (status == null || !Set.of("APPROVED", "REJECTED", "SUSPENDED", "PENDING", "NEEDS_INFO").contains(status))
             throw ApiException.invalid("status must be APPROVED, REJECTED, SUSPENDED, NEEDS_INFO or PENDING");
         if (profile(driverId) == null) throw new ApiException(404, "NOT_FOUND", "No such driver");

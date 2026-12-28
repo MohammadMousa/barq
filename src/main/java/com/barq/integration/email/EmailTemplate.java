@@ -11,6 +11,14 @@ public enum EmailTemplate {
         "الاسترداد {refundId} بمبلغ {amount} {currency} (الدفعة {paymentId}): لم يردّ مزود الدفع. "
             + "تحقق من لوحة المزود ثم حدد في لوحة التحكم أن الاسترداد تم أو لم يتم."),
 
+    SOS_ALERT(
+        "Barq SOS: someone asked for help",
+        "Alert {alertId}: the {who} on trip {tripId} pressed the SOS button. Position: {where}. "
+            + "Call them and the other person on the trip now, then close the alert in the dashboard.",
+        "برق SOS: طلب أحدهم المساعدة",
+        "التنبيه {alertId}: ضغط {whoAr} في الرحلة {tripId} على زر الطوارئ. الموقع: {where}. "
+            + "اتصل به وبالطرف الآخر في الرحلة الآن ثم أغلق التنبيه من لوحة التحكم."),
+
     TEST(
         "Barq: test email",
         "This is a test email from Barq. If you can read it, email delivery works.",

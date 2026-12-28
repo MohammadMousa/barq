@@ -34,15 +34,18 @@ public class PaymentController {
     private final ObjectMapper json;
     private final com.barq.integration.WebhookEvents events;
     private final String stripeWebhookSecret;
+    private final String myfatoorahWebhookSecret;
 
     public PaymentController(SessionService sessions, PaymentService payments, ObjectMapper json,
                              com.barq.integration.WebhookEvents events,
-                             @Value("${barq.stripe.webhook-secret:}") String stripeWebhookSecret) {
+                             @Value("${barq.stripe.webhook-secret:}") String stripeWebhookSecret,
+                             @Value("${barq.myfatoorah.webhook-secret:}") String myfatoorahWebhookSecret) {
         this.sessions = sessions;
         this.payments = payments;
         this.json = json;
         this.events = events;
         this.stripeWebhookSecret = stripeWebhookSecret.trim();
+        this.myfatoorahWebhookSecret = myfatoorahWebhookSecret.trim();
     }
 
     @PostMapping("/customer/trips/{id}/pay")
@@ -74,11 +77,41 @@ public class PaymentController {
     }
 
     @PostMapping("/payments/webhooks/myfatoorah")
-    public void myfatoorah(@RequestBody String payload) throws IOException {
-        String invoice = json.readTree(payload).path("Data").path("InvoiceId").asText();
+    public ResponseEntity<Void> myfatoorah(@RequestBody String payload,
+                                           @RequestHeader(value = "MyFatoorah-Signature", required = false) String signature) throws IOException {
+        var root = json.readTree(payload);
+        // With a secret set, an unsigned or wrongly signed call is refused. Without one (a development machine) the call is
+        // still only a prompt to ask the provider, so nothing in it is believed either way.
+        if (!myfatoorahWebhookSecret.isEmpty() && !signedByMyFatoorah(root, signature)) return ResponseEntity.status(400).build();
+        var data = root.path("Data");
+        String invoice = data.path("Invoice").path("Id").asText(data.path("InvoiceId").asText(""));
         // MyFatoorah sends no event id: the same body twice is the same event.
         if (!invoice.isEmpty())
             events.once("myfatoorah", com.barq.integration.WebhookEvents.hash(payload), () -> payments.notified("myfatoorah", invoice));
+        return ResponseEntity.ok().build();
+    }
+
+    // Version 2 of the payment status event: five fields in a fixed order, HMAC-SHA256, base64.
+    private boolean signedByMyFatoorah(com.fasterxml.jackson.databind.JsonNode root, String header) {
+        if (header == null || header.isBlank()) return false;
+        var d = root.path("Data");
+        String signed = "Invoice.Id=" + text(d.path("Invoice").path("Id")) +
+            ",Invoice.Status=" + text(d.path("Invoice").path("Status")) +
+            ",Transaction.Status=" + text(d.path("Transaction").path("Status")) +
+            ",Transaction.PaymentId=" + text(d.path("Transaction").path("PaymentId")) +
+            ",Invoice.ExternalIdentifier=" + text(d.path("Invoice").path("ExternalIdentifier"));
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(myfatoorahWebhookSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] expected = java.util.Base64.getEncoder().encode(mac.doFinal(signed.getBytes(StandardCharsets.UTF_8)));
+            return MessageDigest.isEqual(expected, header.trim().getBytes(StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException e) {
+            return false;
+        }
+    }
+
+    private static String text(com.fasterxml.jackson.databind.JsonNode n) {
+        return n.isMissingNode() || n.isNull() ? "" : n.asText();
     }
 
     private boolean signedByStripe(String payload, String header) {

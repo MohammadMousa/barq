@@ -27,3 +27,4 @@ docker-compose.override.yml
 /CLAUDE.local.md
 /to_*_AI_*
 /ai-coordination/
+backups/

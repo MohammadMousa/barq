@@ -233,6 +233,28 @@ public class PaymentService {
             verify(id);
     }
 
+    // Once a day: online payments the 15-second poll gave up on (older than a day, still unsettled) are asked about again.
+    // A customer may pay late, after the checkout page was left open; the money is real, so it must reach the ledger.
+    // The provider's answer decides, as always. Thirty days back, a hundred at a time.
+    @Scheduled(cron = "${barq.payments.reconcile-cron:0 30 3 * * *}")
+    public int reconcile() {
+        int found = 0;
+        for (Long id : jdbc.queryForList("SELECT id FROM payments WHERE status IN ('PROCESSING','FAILED') AND provider_ref IS NOT NULL " +
+                "AND created_at <= CURRENT_TIMESTAMP(3) - INTERVAL 1 DAY AND created_at > CURRENT_TIMESTAMP(3) - INTERVAL 30 DAY " +
+                "ORDER BY id DESC LIMIT 100", Long.class)) {
+            try {
+                if (verify(id) == PaymentProvider.Status.PAID) {
+                    found++;
+                    audit.record(null, "PAYMENT_RECONCILED", AuditService.Subject.PAYMENT, id);
+                }
+            } catch (RuntimeException e) {
+                // One provider failure must not stop the rest; the next night asks again.
+                org.slf4j.LoggerFactory.getLogger(PaymentService.class).warn("reconcile payment {} failed: {}", id, e.getClass().getSimpleName());
+            }
+        }
+        return found;
+    }
+
     // ── refunds ──────────────────────────────────────────────────────────────
 
     public List<Map<String, Object>> list() {

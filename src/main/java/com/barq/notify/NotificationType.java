@@ -29,6 +29,10 @@ public enum NotificationType {
     ACCOUNT_REJECTED("Your driver account was not approved.", "لم يتم اعتماد حسابك كسائق."),
     DOCUMENT_APPROVED("Your {documentType} document was approved.", "تم اعتماد مستندك: {documentType}."),
     DOCUMENT_REJECTED("Your {documentType} document was not accepted. Upload it again.", "لم يتم قبول مستندك: {documentType}. ارفعه مرة أخرى."),
+    DOCUMENT_EXPIRING("Your {documentType} document expires on {date}. Upload a new one.",
+        "ينتهي مستندك {documentType} بتاريخ {date}. ارفع مستندًا جديدًا."),
+    DOCUMENT_EXPIRED("Your {documentType} document has expired. Upload a new one to keep working.",
+        "انتهت صلاحية مستندك: {documentType}. ارفع مستندًا جديدًا لتواصل العمل."),
     ACCOUNT_SUSPENDED("Your driver account is suspended.", "تم إيقاف حسابك كسائق.");
 
     private final String en;

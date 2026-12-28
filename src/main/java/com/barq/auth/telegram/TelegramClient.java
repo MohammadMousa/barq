@@ -1,10 +1,10 @@
 package com.barq.auth.telegram;
 
+import com.barq.integration.Integrations;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.Duration;
@@ -59,7 +59,7 @@ public class TelegramClient {
     public String botName() {
         String name = botName;
         if (name == null) {
-            name = call("getMe", Map.of()).path("username").asText("");
+            name = call("getMe", Map.of(), 2, true).path("username").asText("");
             if (name.isEmpty()) throw new TelegramException("Telegram gave no bot name");
             botName = name;
         }
@@ -68,7 +68,7 @@ public class TelegramClient {
 
     // Waits up to LONG_POLL_SECONDS for new messages. offset: one past the last update handled.
     public JsonNode updates(long offset, boolean wait) {
-        return call("getUpdates", Map.of("offset", offset, "timeout", wait ? LONG_POLL_SECONDS : 0, "allowed_updates", java.util.List.of("message")));
+        return call("getUpdates", Map.of("offset", offset, "timeout", wait ? LONG_POLL_SECONDS : 0, "allowed_updates", java.util.List.of("message")), 1, false);
     }
 
     public void send(long chatId, String text, Map<String, Object> replyMarkup) {
@@ -76,19 +76,29 @@ public class TelegramClient {
         body.put("chat_id", chatId);
         body.put("text", text);
         if (replyMarkup != null) body.put("reply_markup", replyMarkup);
-        call("sendMessage", body);
+        call("sendMessage", body, 1, true);   // sending twice would show the message twice
     }
 
-    private JsonNode call(String method, Map<String, Object> body) {
+    // logged: the long poll runs every 25 seconds and would fill the log, so it is the one call kept out of the shared wrapper.
+    private JsonNode call(String method, Map<String, Object> body, int attempts, boolean logged) {
+        try {
+            return logged ? Integrations.call("telegram", method, attempts, () -> once(method, body)) : once(method, body);
+        } catch (Integrations.CallFailed e) {
+            throw new TelegramException("Telegram " + method + " failed: " + e.category() + (e.httpStatus() == null ? "" : " " + e.httpStatus()),
+                e.httpStatus() == null ? 0 : e.httpStatus());
+        }
+    }
+
+    // No error from the HTTP library leaves here with its cause: the address holds the token.
+    private JsonNode once(String method, Map<String, Object> body) {
         JsonNode answer;
         try {
             answer = http.postForObject(apiUrl + "/bot" + token + "/" + method, body, JsonNode.class);
-        } catch (HttpStatusCodeException e) {
-            throw new TelegramException("Telegram " + method + " answered " + e.getStatusCode().value(), e.getStatusCode().value());
         } catch (RuntimeException e) {
-            throw new TelegramException("Telegram " + method + " could not be reached (" + e.getClass().getSimpleName() + ")");
+            throw Integrations.failureWithoutCause("telegram", method, e);
         }
-        if (answer == null || !answer.path("ok").asBoolean(false)) throw new TelegramException("Telegram " + method + " was refused");
+        if (answer == null || !answer.path("ok").asBoolean(false))
+            throw new Integrations.CallFailed("telegram", method, Integrations.Category.BAD_RESPONSE, null, null);
         return answer.path("result");
     }
 }

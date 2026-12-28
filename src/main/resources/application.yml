@@ -53,6 +53,8 @@ barq:
     osrm-url: ${BARQ_OSRM_URL:}
   telegram:
     bot-token: ${BARQ_TELEGRAM_BOT_TOKEN:}
+    # A chat (a person or a group the bot is in) that receives SOS alerts. Empty = email only.
+    alert-chat-id: ${BARQ_TELEGRAM_ALERT_CHAT_ID:}
   bootstrap-admin:
     username: ${BARQ_BOOTSTRAP_ADMIN_USERNAME:}
     password: ${BARQ_BOOTSTRAP_ADMIN_PASSWORD:}
@@ -63,6 +65,7 @@ barq:
     webhook-secret: ${STRIPE_WEBHOOK_SECRET:}
   myfatoorah:
     api-key: ${MYFATOORAH_API_KEY:}
+    webhook-secret: ${MYFATOORAH_WEBHOOK_SECRET:}
     base-url: ${MYFATOORAH_BASE_URL:https://apitest.myfatoorah.com}
   geocoding:
     # A Nominatim server. Empty = no address search. The public one is for development only.
@@ -70,3 +73,20 @@ barq:
   cors:
     # Only browsers care (the admin portal). Sessions are bearer tokens, not cookies.
     allowed-origins: ${BARQ_CORS_ORIGINS:http://localhost:5001}
+
+# Health and metrics for monitoring. Off unless a port is given: set BARQ_MANAGEMENT_PORT (8081 in docker-compose, which does
+# not publish it, so only other containers such as a Prometheus can reach it). Never expose this port to the internet.
+management:
+  server:
+    port: ${BARQ_MANAGEMENT_PORT:-1}
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  health:
+    mail:
+      enabled: false

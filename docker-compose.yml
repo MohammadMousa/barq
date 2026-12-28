@@ -33,8 +33,10 @@ services:
       DB_PORT: 3306
       DB_PASSWORD: ${DB_ROOT_PASSWORD:-root}
       JAVA_TOOL_OPTIONS: "-Xmx512m"
+      BARQ_MANAGEMENT_PORT: 8081
       # One bot per running server. Empty = phone sign-in is off.
       BARQ_TELEGRAM_BOT_TOKEN: ${BARQ_TELEGRAM_BOT_TOKEN:-}
+      BARQ_TELEGRAM_ALERT_CHAT_ID: ${BARQ_TELEGRAM_ALERT_CHAT_ID:-}
       # Routing. The default is the public OSRM demo server: development only, self-host for production.
       BARQ_OSRM_URL: ${BARQ_OSRM_URL-https://router.project-osrm.org}
       # First administrator. Used only while no administrator exists.

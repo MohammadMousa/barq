@@ -107,6 +107,13 @@ public final class Integrations {
         return new CallFailed(provider, operation, Category.BAD_RESPONSE, null, e);
     }
 
+    // Like classify, but keeps no cause: for a service whose address carries a secret (a bot token), where the HTTP
+    // library's own message would repeat it.
+    public static CallFailed failureWithoutCause(String provider, String operation, RuntimeException e) {
+        CallFailed c = classify(provider, operation, e);
+        return new CallFailed(provider, operation, c.category(), c.httpStatus(), null);
+    }
+
     // What the health page shows for a provider: when it last answered and when and how it last failed.
     public static Map<String, Object> lastCalls(String provider) {
         var ok = lastSuccess.get(provider);

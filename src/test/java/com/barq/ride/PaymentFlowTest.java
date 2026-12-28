@@ -41,6 +41,7 @@ class PaymentFlowTest extends RideFlowTestSupport {
         r.add("barq.stripe.api-url", () -> url);
         r.add("barq.stripe.webhook-secret", () -> WEBHOOK_SECRET);
         r.add("barq.myfatoorah.api-key", () -> "fake");
+        r.add("barq.myfatoorah.webhook-secret", () -> "mf_secret");
         r.add("barq.myfatoorah.base-url", () -> url);
     }
 
@@ -239,5 +240,41 @@ class PaymentFlowTest extends RideFlowTestSupport {
             ok("PUT", "/api/admin/config/settings", admin, Map.of("customer_cancel_until", "DRIVER_ARRIVED"));
         }
         ok("POST", "/api/customer/trips/" + trip + "/cancel", customer, null);
+    }
+
+    @Test
+    void aMyFatoorahWebhookMustBeSigned() throws Exception {
+        String payload = "{\"Event\":{\"Name\":\"PAYMENT_STATUS_CHANGED\"},\"Data\":{\"Invoice\":{\"Id\":\"7323798\"," +
+            "\"Status\":\"PAID\",\"ExternalIdentifier\":null},\"Transaction\":{\"Status\":\"SUCCESS\",\"PaymentId\":\"0707\"}}}";
+        String signed = "Invoice.Id=7323798,Invoice.Status=PAID,Transaction.Status=SUCCESS,Transaction.PaymentId=0707,Invoice.ExternalIdentifier=";
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec("mf_secret".getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        String good = Base64.getEncoder().encodeToString(mac.doFinal(signed.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(400, myfatoorahWebhook(payload, null));
+        assertEquals(400, myfatoorahWebhook(payload, "bad"));
+        assertEquals(200, myfatoorahWebhook(payload, good));
+        assertEquals(400, myfatoorahWebhook(payload.replace("PAID", "FAILED"), good), "a changed body no longer matches");
+    }
+
+    int myfatoorahWebhook(String payload, String signature) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/payments/webhooks/myfatoorah"))
+            .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(payload));
+        if (signature != null) request.header("MyFatoorah-Signature", signature);
+        return http.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+    }
+
+    @Test
+    void aLatePaymentIsFoundByTheNightlyCheck() {
+        Online o = completedTrip("stripe");
+        String session = pay(o);
+        long id = jdbc.queryForObject("SELECT id FROM payments WHERE trip_id = ?", Long.class, o.trip());
+        // The 15-second poll has given up on it: it is older than a day. Then the customer pays late.
+        jdbc.update("UPDATE payments SET created_at = CURRENT_TIMESTAMP(3) - INTERVAL 2 DAY WHERE id = ?", id);
+        assertEquals(0, payments.reconcile(), "nothing paid yet, so nothing found");
+        assertEquals("PROCESSING", jdbc.queryForObject("SELECT status FROM payments WHERE id = ?", String.class, id));
+        PAID.add(session);
+        assertTrue(payments.reconcile() >= 1);
+        assertEquals("PAID", jdbc.queryForObject("SELECT status FROM payments WHERE id = ?", String.class, id));
+        assertNotNull(jdbc.queryForObject("SELECT paid_at FROM trips WHERE id = ?", java.sql.Timestamp.class, o.trip()));
     }
 }

@@ -53,3 +53,17 @@ adb install -r build/app/outputs/flutter-apk/app-debug.apk
   not answering" error may be that.
 - The running container does not change until `docker compose up -d --build barq` succeeds.
 - Public OSM tiles, the OSRM demo and public Nominatim are for development only.
+
+## Operating a server
+
+- **Backups:** `scripts/backup.sh [keep]` writes a compressed, consistent dump of the whole database (money, documents) to
+  `backups/` (git-ignored) and keeps the newest `keep` (14). `scripts/backup.sh restore <file>` replaces the database after asking.
+  Run it nightly from cron and copy `backups/` off the machine. A restore was not tried on production data.
+- **Health and metrics:** the API serves `/actuator/health` (with `/liveness`, `/readiness`) and Prometheus metrics at
+  `/actuator/prometheus` on a separate port, only when `BARQ_MANAGEMENT_PORT` is set (8081 in docker-compose, which does not publish
+  it). Reach it from another container; never expose it to the internet.
+- **Rate limits:** `RequestLimitFilter` limits what one address can ask without signing in (240 a minute; 60 for shared trip links).
+  Signed-in calls and webhooks are not counted; sign-in has its own limits. Settings `barq.rate-limit.*`. Behind a reverse proxy
+  set `server.forward-headers-strategy=framework`, or every visitor looks like the proxy.
+- **Spring Boot:** 3.5.16 (was 3.2.5). The 3.5 line is itself past free support; the next step is 4.x (Spring Framework 7, Jackson 3),
+  a separate, larger migration.

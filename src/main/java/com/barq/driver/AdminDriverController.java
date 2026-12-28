@@ -20,6 +20,8 @@ public class AdminDriverController {
 
     public record StatusBody(String status, String note) {}
 
+    public record ReviewBody(String status, String note, String expiresOn) {}
+
     public record SettlementBody(BigDecimal amount, String note, String idempotencyKey) {}
 
     private final SessionService sessions;
@@ -104,7 +106,7 @@ public class AdminDriverController {
 
     @PostMapping("/documents/{id}/review")
     public void review(@RequestHeader(value = "Authorization", required = false) String auth, @PathVariable long id,
-                       @RequestBody StatusBody body) {
-        documents.review(admin(auth), id, body.status(), body.note());
+                       @RequestBody ReviewBody body) {
+        documents.review(admin(auth), id, body.status(), body.note(), body.expiresOn());
     }
 }

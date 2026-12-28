@@ -45,8 +45,15 @@ An integration failing must not break unrelated work: adapters turn a failure in
 
 - `WebhookEvents.once(provider, eventKey, work)` records an event and runs the work once; a repeat is ignored; if the work fails the
   record is removed so the provider's retry is processed. Stripe: the event id (signature checked with `STRIPE_WEBHOOK_SECRET`).
-  MyFatoorah: a hash of the body; it sends no signature we check, but a webhook only makes the server ask the provider, whose
-  answer alone marks a payment paid.
+  MyFatoorah: a hash of the body. With `MYFATOORAH_WEBHOOK_SECRET` set, the `MyFatoorah-Signature` header is checked (v2 payment
+  status: `Invoice.Id`, `Invoice.Status`, `Transaction.Status`, `Transaction.PaymentId`, `Invoice.ExternalIdentifier`, joined as
+  `key=value,...`, HMAC-SHA256, base64) and a wrong or missing one gets 400; with none set (development) the call is accepted.
+  Either way a webhook only makes the server ask the provider, whose answer alone marks a payment paid.
+- Late payments: the 15-second poll stops after a day. `PaymentService.reconcile()` runs nightly (`barq.payments.reconcile-cron`,
+  03:30) over unsettled online payments one to thirty days old, asks the provider, and settles any that were paid late
+  (audit `PAYMENT_RECONCILED`).
+- Telegram: `getMe` and `sendMessage` go through `Integrations.call` (provider `telegram`; the bot token is in every address, so
+  errors keep no cause). The long poll stays outside it to keep the log readable.
 - Starting a payment is idempotent: one open payment per trip (database), a unique reference per payment, and the reference
   is the provider's idempotency key. A refund carries the caller's `idempotencyKey`, repeated safely.
 - The active payment provider for a country is the set of enabled methods in the configuration, not a code change.
