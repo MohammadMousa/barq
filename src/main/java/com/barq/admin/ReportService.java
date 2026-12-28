@@ -27,7 +27,11 @@ public class ReportService {
 
     private final RatingService ratings;
 
-    public ReportService(JdbcTemplate jdbc, SettingsRepository settings, TripService trips, AuditService audit, RatingService ratings) {
+    private final com.barq.ride.RequestStops stops;
+
+    public ReportService(JdbcTemplate jdbc, SettingsRepository settings, TripService trips, AuditService audit, RatingService ratings,
+                         com.barq.ride.RequestStops stops) {
+        this.stops = stops;
         this.ratings = ratings;
         this.jdbc = jdbc;
         this.settings = settings;
@@ -143,15 +147,28 @@ public class ReportService {
         if (status.equals("SUSPENDED")) {
             jdbc.update("UPDATE driver_presence SET online = FALSE WHERE driver_id = ?", userId);
             jdbc.update("UPDATE offers SET status = 'WITHDRAWN' WHERE driver_id = ? AND status = 'PENDING'", userId);
-            jdbc.update("UPDATE ride_requests SET status = 'CANCELLED' WHERE customer_id = ? AND status = 'OPEN'", userId);
+            jdbc.update("UPDATE ride_requests SET status = 'CANCELLED' WHERE customer_id = ? AND status IN ('OPEN','SCHEDULED')", userId);
         }
         audit.record(adminId, "USER_" + status, AuditService.Subject.USER, userId);
     }
 
+    // Bookings waiting for their time, soonest first.
+    public List<Map<String, Object>> scheduledRequests() {
+        return stops.attachBatch(jdbc.queryForList("SELECT r.id, r.service, r.proposed_price AS proposedPrice, r.currency, " +
+            "r.pickup_lat AS pickupLat, r.pickup_lng AS pickupLng, r.dropoff_lat AS dropoffLat, r.dropoff_lng AS dropoffLng, " +
+            "r.distance_m AS distanceMetres, r.created_at AS createdAt, r.scheduled_at AS scheduledAt, " +
+            "u.full_name AS customerName, u.phone AS customerPhone FROM ride_requests r JOIN users u ON u.id = r.customer_id " +
+            "WHERE r.status = 'SCHEDULED' ORDER BY r.scheduled_at LIMIT 1000"), "id");
+    }
+
     public List<Map<String, Object>> openRequests() {
+        return stops.attachBatch(openRequestRows(), "id");
+    }
+
+    private List<Map<String, Object>> openRequestRows() {
         return jdbc.queryForList("SELECT r.id, r.service, r.proposed_price AS proposedPrice, r.currency, r.pickup_lat AS pickupLat, " +
             "r.pickup_lng AS pickupLng, r.dropoff_lat AS dropoffLat, r.dropoff_lng AS dropoffLng, r.distance_m AS distanceMetres, " +
-            "r.created_at AS createdAt, r.expires_at AS expiresAt, u.full_name AS customerName, u.phone AS customerPhone, " +
+            "r.created_at AS createdAt, r.expires_at AS expiresAt, r.scheduled_at AS scheduledAt, u.full_name AS customerName, u.phone AS customerPhone, " +
             "(SELECT COUNT(*) FROM offers o WHERE o.request_id = r.id AND o.status = 'PENDING' AND o.expires_at > CURRENT_TIMESTAMP(3)) AS pendingOffers " +
             "FROM ride_requests r JOIN users u ON u.id = r.customer_id " +
             "WHERE r.status = 'OPEN' AND r.expires_at > CURRENT_TIMESTAMP(3) ORDER BY r.id DESC LIMIT 1000");
@@ -160,7 +177,7 @@ public class ReportService {
     public List<Map<String, Object>> trips(String status, String from, String to) {
         Range r = range(from, to);
         // "ACTIVE" is every state before the end.
-        return jdbc.queryForList("SELECT t.id, t.status, r.service, t.fare, t.currency, t.commission_amount AS commission, " +
+        return stops.attachBatch(jdbc.queryForList("SELECT t.id, t.request_id AS requestId, t.status, r.service, t.fare, t.currency, t.commission_amount AS commission, " +
             "t.payment_method AS paymentMethod, t.cash_confirmed_at AS cashConfirmedAt, t.paid_at AS paidAt, t.created_at AS createdAt, " +
             "t.completed_at AS completedAt, r.pickup_lat AS pickupLat, r.pickup_lng AS pickupLng, r.dropoff_lat AS dropoffLat, " +
             "r.dropoff_lng AS dropoffLng, r.distance_m AS distanceMetres, c.full_name AS customerName, c.phone AS customerPhone, " +
@@ -168,7 +185,7 @@ public class ReportService {
             "FROM trips t JOIN ride_requests r ON r.id = t.request_id JOIN users c ON c.id = t.customer_id " +
             "JOIN users d ON d.id = t.driver_id LEFT JOIN driver_presence p ON p.driver_id = t.driver_id AND t.active_driver IS NOT NULL " +
             "WHERE t.created_at >= ? AND t.created_at < ? AND (? IS NULL OR t.status = ? OR (? = 'ACTIVE' AND t.active_driver IS NOT NULL)) " +
-            "ORDER BY t.id DESC LIMIT 1000", r.from(), r.until(), status, status, status);
+            "ORDER BY t.id DESC LIMIT 1000", r.from(), r.until(), status, status, status), "requestId");
     }
 
     public Map<String, Object> finance(String from, String to) {

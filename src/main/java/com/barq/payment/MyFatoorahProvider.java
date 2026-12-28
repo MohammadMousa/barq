@@ -1,6 +1,7 @@
 package com.barq.payment;
 
 import com.barq.common.ApiException;
+import com.barq.integration.Integrations;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,13 +31,12 @@ public class MyFatoorahProvider implements PaymentProvider {
     private final RestTemplate http;
 
     public MyFatoorahProvider(@Value("${barq.myfatoorah.api-key:}") String key,
-                              @Value("${barq.myfatoorah.base-url:https://apitest.myfatoorah.com}") String api) {
+                              @Value("${barq.myfatoorah.base-url:https://apitest.myfatoorah.com}") String api,
+                              @Value("${barq.integration.myfatoorah.connect-timeout-ms:10000}") int connectMillis,
+                              @Value("${barq.integration.myfatoorah.read-timeout-ms:25000}") int readMillis) {
         this.key = key.trim();
         this.api = api.replaceAll("/+$", "");
-        var factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(Duration.ofSeconds(10));
-        factory.setReadTimeout(Duration.ofSeconds(25));
-        this.http = new RestTemplate(factory);
+        this.http = Integrations.template(connectMillis, readMillis);
     }
 
     @Override
@@ -53,9 +53,14 @@ public class MyFatoorahProvider implements PaymentProvider {
         var headers = new HttpHeaders();
         headers.setBearerAuth(key);
         headers.setContentType(MediaType.APPLICATION_JSON);
-        JsonNode answer = http.postForObject(api + path, new HttpEntity<>(body, headers), JsonNode.class);
-        if (answer == null || !answer.path("IsSuccess").asBoolean()) throw new IllegalStateException("MyFatoorah refused " + path);
-        return answer.path("Data");
+        // Reading a status is safe to repeat; creating an invoice or refunding is not (it would be done twice).
+        int attempts = path.startsWith("/v2/Get") ? 3 : 1;
+        return Integrations.call("myfatoorah", path.substring(path.lastIndexOf('/') + 1), attempts, () -> {
+            JsonNode answer = http.postForObject(api + path, new HttpEntity<>(body, headers), JsonNode.class);
+            if (answer == null || !answer.path("IsSuccess").asBoolean())
+                throw new Integrations.CallFailed("myfatoorah", path, Integrations.Category.REJECTED, null, null);
+            return answer.path("Data");
+        });
     }
 
     @Override
@@ -66,7 +71,7 @@ public class MyFatoorahProvider implements PaymentProvider {
                 "CallBackUrl", returnUrl, "ErrorUrl", returnUrl));
             return new Checkout(data.path("InvoiceId").asText(), data.path("PaymentURL").asText());
         } catch (RuntimeException e) {
-            log.warn("MyFatoorah checkout could not be created: {}", e.getMessage());
+            log.warn("MyFatoorah checkout could not be created: {}", e.getClass().getSimpleName());
             throw new ApiException(502, "PAYMENT_UNAVAILABLE", "The payment service is not answering; try again or pay cash");
         }
     }
@@ -93,7 +98,7 @@ public class MyFatoorahProvider implements PaymentProvider {
             // A declined card leaves the invoice pending, so the customer can try again on the same page.
             return Check.of("Pending".equalsIgnoreCase(status) ? Status.PENDING : Status.FAILED);
         } catch (RuntimeException e) {
-            log.warn("MyFatoorah invoice could not be read: {}", e.getMessage());
+            log.warn("MyFatoorah invoice could not be read: {}", e.getClass().getSimpleName());
             return Check.of(Status.UNKNOWN);
         }
     }
@@ -108,11 +113,15 @@ public class MyFatoorahProvider implements PaymentProvider {
             call("/v2/MakeRefund", Map.of("Key", providerRef, "KeyType", "InvoiceId", "Amount", base, "Comment", reason,
                 "RefundChargeOnCustomer", false, "ServiceChargeOnCustomer", false));
             return Refunded.SUCCEEDED;
-        } catch (HttpClientErrorException | IllegalStateException e) {
-            log.warn("MyFatoorah refused a refund: {}", e.getMessage());
-            return Refunded.FAILED;
+        } catch (Integrations.CallFailed e) {
+            if (e.category() == Integrations.Category.REJECTED) {
+                log.warn("MyFatoorah refused a refund");
+                return Refunded.FAILED;
+            }
+            log.warn("MyFatoorah refund outcome unknown: {}", e.category());
+            return Refunded.UNKNOWN;
         } catch (RuntimeException e) {
-            log.warn("MyFatoorah refund outcome unknown: {}", e.getMessage());
+            log.warn("MyFatoorah refund outcome unknown: {}", e.getClass().getSimpleName());
             return Refunded.UNKNOWN;
         }
     }

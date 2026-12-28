@@ -17,7 +17,7 @@ import java.util.Map;
 @RequestMapping("/api/customer")
 public class CustomerRideController {
 
-    public record EstimateRequest(Geo.Point pickup, Geo.Point dropoff) {}
+    public record EstimateRequest(Geo.Point pickup, Geo.Point dropoff, List<RequestStops.Stop> stops) {}
 
     private final SessionService sessions;
     private final MarketplaceService market;
@@ -49,6 +49,7 @@ public class CustomerRideController {
         var request = market.openRequest(id);
         state.put("request", request);
         state.put("offers", request == null ? List.of() : market.offersFor(((Number) request.get("id")).longValue()));
+        state.put("scheduled", market.scheduledFor(id));
         state.put("trip", trips.runningForCustomer(id));
         state.put("unpaid", payments.unpaidByCustomer(id));
         state.put("toRate", ratings.awaiting(id, Role.CUSTOMER));
@@ -60,7 +61,7 @@ public class CustomerRideController {
     public Map<String, Object> estimate(@RequestHeader(value = "Authorization", required = false) String auth,
                                         @RequestBody EstimateRequest body) {
         customer(auth);
-        return market.estimate(body.pickup(), body.dropoff());
+        return market.estimate(body.pickup(), body.dropoff(), body.stops());
     }
 
     @PostMapping("/requests")

@@ -49,12 +49,29 @@ services:
       MYFATOORAH_API_KEY: ${MYFATOORAH_API_KEY:-}
       MYFATOORAH_BASE_URL: ${MYFATOORAH_BASE_URL:-https://apitest.myfatoorah.com}
       MYFATOORAH_WEBHOOK_SECRET: ${MYFATOORAH_WEBHOOK_SECRET:-}
+      # Email (optional). Empty host = no email. For development: `docker compose --profile mail up -d`, then
+      # BARQ_SMTP_HOST=mailpit, BARQ_SMTP_PORT=1025, BARQ_EMAIL_FROM=barq@example.com; read the mail at http://localhost:8025.
+      BARQ_SMTP_HOST: ${BARQ_SMTP_HOST:-}
+      BARQ_SMTP_PORT: ${BARQ_SMTP_PORT:-587}
+      BARQ_SMTP_USERNAME: ${BARQ_SMTP_USERNAME:-}
+      BARQ_SMTP_PASSWORD: ${BARQ_SMTP_PASSWORD:-}
+      BARQ_SMTP_AUTH: ${BARQ_SMTP_AUTH:-false}
+      BARQ_SMTP_STARTTLS: ${BARQ_SMTP_STARTTLS:-false}
+      BARQ_EMAIL_FROM: ${BARQ_EMAIL_FROM:-}
+      BARQ_EMAIL_ADMIN_TO: ${BARQ_EMAIL_ADMIN_TO:-}
     ports:
       # All interfaces, so a real phone on the same network can reach it.
       - "8083:8080"
     logging:
       driver: "json-file"
       options: { max-size: "20m", max-file: "5" }
+
+  # Catches outgoing mail so nothing real is sent. Development only; not started unless asked for.
+  mailpit:
+    image: axllent/mailpit
+    profiles: ["mail"]
+    ports:
+      - "127.0.0.1:8025:8025"
 
 volumes:
   mysql_data:

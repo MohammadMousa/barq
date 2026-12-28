@@ -38,9 +38,13 @@ public class PaymentService {
     private final String publicUrl;
     private final SecureRandom random = new SecureRandom();
 
+    private final com.barq.integration.email.EmailService email;
+
     public PaymentService(JdbcTemplate jdbc, SettingsRepository settings, PaymentMethods methods, LedgerService ledger,
                           NotificationService notifications, Events events, AuditService audit,
-                          PlatformTransactionManager manager, @Value("${barq.public-url:http://localhost:8083}") String publicUrl) {
+                          PlatformTransactionManager manager, @Value("${barq.public-url:http://localhost:8083}") String publicUrl,
+                          com.barq.integration.email.EmailService email) {
+        this.email = email;
         this.jdbc = jdbc;
         this.settings = settings;
         this.methods = methods;
@@ -270,9 +274,12 @@ public class PaymentService {
         if (refundId == null) return;   // the same submission again
         Payment p = find("id = ?", paymentId).get(0);
         var outcome = methods.provider(p.provider()).refund(p.providerRef(), p.paymentRef(), amount, p.amount(), decimals, why, key);
-        if (outcome == PaymentProvider.Refunded.UNKNOWN)
+        if (outcome == PaymentProvider.Refunded.UNKNOWN) {
+            email.toAdmins(com.barq.integration.email.EmailTemplate.REFUND_NEEDS_ATTENTION,
+                Map.of("refundId", refundId, "paymentId", paymentId, "amount", amount, "currency", p.currency()));
             throw new ApiException(502, "REFUND_UNKNOWN",
                 "The provider did not answer. Check its dashboard, then mark this refund as made or not made");
+        }
         finish(refundId, outcome == PaymentProvider.Refunded.SUCCEEDED);
         if (outcome == PaymentProvider.Refunded.FAILED)
             throw new ApiException(502, "REFUND_REFUSED", "The provider refused the refund");

@@ -71,6 +71,12 @@ public class AdminController {
         return reports.openRequests();
     }
 
+    @GetMapping("/requests/scheduled")
+    public List<Map<String, Object>> scheduledRequests(@RequestHeader(value = "Authorization", required = false) String auth) {
+        admin(auth);
+        return reports.scheduledRequests();
+    }
+
     @GetMapping("/trips")
     public List<Map<String, Object>> trips(@RequestHeader(value = "Authorization", required = false) String auth,
                                            @RequestParam(required = false) String status,

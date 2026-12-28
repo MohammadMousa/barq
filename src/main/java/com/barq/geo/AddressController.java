@@ -10,17 +10,17 @@ import java.util.List;
 public class AddressController {
 
     private final SessionService sessions;
-    private final AddressSearch addresses;
+    private final Maps maps;
 
-    public AddressController(SessionService sessions, AddressSearch addresses) {
+    public AddressController(SessionService sessions, Maps maps) {
         this.sessions = sessions;
-        this.addresses = addresses;
+        this.maps = maps;
     }
 
     @GetMapping("/api/customer/addresses")
-    public List<AddressSearch.Place> search(@RequestHeader(value = "Authorization", required = false) String auth,
+    public List<MapsProvider.Place> search(@RequestHeader(value = "Authorization", required = false) String auth,
                                             @RequestParam String q, @RequestParam(required = false) String language) {
         sessions.require(auth, Role.CUSTOMER);
-        return addresses.search(q, language);
+        return maps.search(q, language);
     }
 }

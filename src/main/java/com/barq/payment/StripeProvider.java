@@ -1,6 +1,7 @@
 package com.barq.payment;
 
 import com.barq.common.ApiException;
+import com.barq.integration.Integrations;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,13 +29,12 @@ public class StripeProvider implements PaymentProvider {
     private final RestTemplate http;
 
     public StripeProvider(@Value("${barq.stripe.secret-key:}") String key,
-                          @Value("${barq.stripe.api-url:https://api.stripe.com}") String api) {
+                          @Value("${barq.stripe.api-url:https://api.stripe.com}") String api,
+                          @Value("${barq.integration.stripe.connect-timeout-ms:10000}") int connectMillis,
+                          @Value("${barq.integration.stripe.read-timeout-ms:25000}") int readMillis) {
         this.key = key.trim();
         this.api = api;
-        var factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(Duration.ofSeconds(10));
-        factory.setReadTimeout(Duration.ofSeconds(25));
-        this.http = new RestTemplate(factory);
+        this.http = Integrations.template(connectMillis, readMillis);
     }
 
     @Override
@@ -52,7 +52,11 @@ public class StripeProvider implements PaymentProvider {
         headers.setBearerAuth(key);
         if (form != null) headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
         if (idempotencyKey != null) headers.set("Idempotency-Key", idempotencyKey);
-        return http.exchange(api + path, method, new HttpEntity<>(form, headers), JsonNode.class).getBody();
+        // A read, or a write that carries an idempotency key, is safe to repeat.
+        String operation = method + " " + String.join("/", java.util.Arrays.asList(path.split("/")).subList(0, Math.min(4, path.split("/").length)));
+        int attempts = method == HttpMethod.GET || idempotencyKey != null ? 3 : 1;
+        return Integrations.call("stripe", operation, attempts,
+            () -> http.exchange(api + path, method, new HttpEntity<>(form, headers), JsonNode.class).getBody());
     }
 
     private static long minor(BigDecimal amount, int decimals) {
@@ -74,7 +78,7 @@ public class StripeProvider implements PaymentProvider {
             JsonNode session = call(HttpMethod.POST, "/v1/checkout/sessions", form, reference);
             return new Checkout(session.path("id").asText(), session.path("url").asText());
         } catch (RuntimeException e) {
-            log.warn("Stripe checkout could not be created: {}", e.getMessage());
+            log.warn("Stripe checkout could not be created: {}", e.getClass().getSimpleName());
             throw new ApiException(502, "PAYMENT_UNAVAILABLE", "The payment service is not answering; try again or pay cash");
         }
     }
@@ -93,7 +97,7 @@ public class StripeProvider implements PaymentProvider {
             }
             return Check.of("expired".equals(s.path("status").asText()) ? Status.FAILED : Status.PENDING);
         } catch (RuntimeException e) {
-            log.warn("Stripe session could not be read: {}", e.getMessage());
+            log.warn("Stripe session could not be read: {}", e.getClass().getSimpleName());
             return Check.of(Status.UNKNOWN);
         }
     }
@@ -103,7 +107,7 @@ public class StripeProvider implements PaymentProvider {
         try {
             call(HttpMethod.POST, "/v1/checkout/sessions/" + providerRef + "/expire", new LinkedMultiValueMap<>(), null);
         } catch (RuntimeException e) {
-            log.warn("Stripe session could not be expired: {}", e.getMessage());
+            log.warn("Stripe session could not be expired: {}", e.getClass().getSimpleName());
         }
     }
 
@@ -116,11 +120,15 @@ public class StripeProvider implements PaymentProvider {
         try {
             String status = call(HttpMethod.POST, "/v1/refunds", form, idempotencyKey).path("status").asText();
             return "failed".equals(status) || "canceled".equals(status) ? Refunded.FAILED : Refunded.SUCCEEDED;
-        } catch (HttpClientErrorException e) {
-            log.warn("Stripe refused a refund: {}", e.getStatusCode());
-            return Refunded.FAILED;
+        } catch (Integrations.CallFailed e) {
+            if (e.category() == Integrations.Category.REJECTED) {
+                log.warn("Stripe refused a refund: {}", e.httpStatus());
+                return Refunded.FAILED;
+            }
+            log.warn("Stripe refund outcome unknown: {}", e.category());
+            return Refunded.UNKNOWN;
         } catch (RuntimeException e) {
-            log.warn("Stripe refund outcome unknown: {}", e.getMessage());
+            log.warn("Stripe refund outcome unknown: {}", e.getClass().getSimpleName());
             return Refunded.UNKNOWN;
         }
     }

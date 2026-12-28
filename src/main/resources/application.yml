@@ -4,6 +4,18 @@ spring:
       pool:
         # A slow push message must not delay expiry or the socket heartbeat.
         size: 3
+  mail:
+    # Empty host = no JavaMailSender and no email (see integration/email). Mailpit (docker, port 1025) catches mail in development.
+    host: ${BARQ_SMTP_HOST:}
+    port: ${BARQ_SMTP_PORT:587}
+    username: ${BARQ_SMTP_USERNAME:}
+    password: ${BARQ_SMTP_PASSWORD:}
+    properties:
+      mail.smtp.auth: ${BARQ_SMTP_AUTH:false}
+      mail.smtp.starttls.enable: ${BARQ_SMTP_STARTTLS:false}
+      mail.smtp.connectiontimeout: ${BARQ_SMTP_CONNECT_TIMEOUT_MS:5000}
+      mail.smtp.timeout: ${BARQ_SMTP_READ_TIMEOUT_MS:10000}
+      mail.smtp.writetimeout: ${BARQ_SMTP_WRITE_TIMEOUT_MS:10000}
   datasource:
     # Times are stored and read in UTC.
     url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3309}/barq?useUnicode=true&characterEncoding=UTF-8&connectionCollation=utf8mb4_unicode_ci&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
@@ -16,6 +28,11 @@ spring:
   flyway:
     locations: ${BARQ_MIGRATIONS:filesystem:/flyway-sql/migrations}
 
+logging:
+  pattern:
+    # cid = the request's correlation id (see CorrelationFilter).
+    level: "%5p [%X{cid:-}]"
+
 server:
   port: 8080
   tomcat:
@@ -23,6 +40,14 @@ server:
     max-swallow-size: 20MB
 
 barq:
+  maps:
+    provider: ${BARQ_MAPS_PROVIDER:osm}
+  email:
+    provider: ${BARQ_EMAIL_PROVIDER:smtp}
+    from: ${BARQ_EMAIL_FROM:}
+    # Who is told when something needs an administrator (comma separated). Empty = nobody.
+    admin-to: ${BARQ_EMAIL_ADMIN_TO:}
+    admin-language: ${BARQ_EMAIL_ADMIN_LANGUAGE:en}
   routing:
     # An OSRM server. Empty = straight-line estimate. The public demo server is for development only.
     osrm-url: ${BARQ_OSRM_URL:}

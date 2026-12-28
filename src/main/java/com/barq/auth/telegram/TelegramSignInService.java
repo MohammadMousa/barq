@@ -2,6 +2,8 @@ package com.barq.auth.telegram;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.barq.auth.Role;
+import com.barq.auth.otp.OtpChannel;
+import com.barq.auth.otp.OtpCodes;
 import com.barq.common.ApiException;
 import com.barq.common.PhoneNumbers;
 import com.barq.common.RateLimiter;
@@ -11,9 +13,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -37,18 +36,17 @@ public class TelegramSignInService {
     private static final Logger log = LoggerFactory.getLogger(TelegramSignInService.class);
 
     static final Duration REQUEST_LIFE = Duration.ofMinutes(10);
-    static final Duration CODE_LIFE = Duration.ofMinutes(5);
-    static final int ATTEMPTS = 5;
     private static final int MAX_PENDING = 10_000;
 
     private final TelegramClient telegram;
     private final SettingsRepository settings;
     private final TelegramLinks links;
+    private final OtpCodes otp;
+    private final OtpChannel channel;
     private final SecureRandom random = new SecureRandom();
 
     // Limits, per hour unless said otherwise.
     private final RateLimiter perVisitor = new RateLimiter(10, Duration.ofMinutes(10));
-    private final RateLimiter perPhone = new RateLimiter(5, Duration.ofHours(1));
     private final RateLimiter overall = new RateLimiter(300, Duration.ofHours(1));
 
     // For a staging system: numbers starting with the prefix sign in with a fixed code and no Telegram. Off when the prefix is empty.
@@ -61,7 +59,10 @@ public class TelegramSignInService {
     private final Map<String, Request> byLink = new ConcurrentHashMap<>();
     private final Map<Long, Request> byChat = new ConcurrentHashMap<>();
 
-    public TelegramSignInService(TelegramClient telegram, SettingsRepository settings, TelegramLinks links) {
+    public TelegramSignInService(TelegramClient telegram, SettingsRepository settings, TelegramLinks links, OtpCodes otp,
+                                 TelegramOtpChannel channel) {
+        this.otp = otp;
+        this.channel = channel;
         this.telegram = telegram;
         this.settings = settings;
         this.links = links;
@@ -74,9 +75,6 @@ public class TelegramSignInService {
         String wantedPhone;   // what the app typed; proves nothing until a chat with that number gets the code
         Long chatId, telegramUser;
         String phone, firstName, lastName;
-        byte[] codeHash;
-        Instant codeExpires;
-        int wrong;
         boolean used;
     }
 
@@ -132,8 +130,7 @@ public class TelegramSignInService {
         r.expires = r.created.plus(REQUEST_LIFE);
         r.wantedPhone = phone;
         r.phone = phone;
-        r.codeHash = hash(r.id, fixedCode);
-        r.codeExpires = r.expires;
+        otp.issueFixed(r.id, phone, fixedCode, r.expires);
         byId.put(r.id, r);
         byLink.put(r.link, r);
         return new Started(r.id, "https://telegram.org", REQUEST_LIFE.toSeconds(), true);
@@ -143,15 +140,14 @@ public class TelegramSignInService {
     private boolean sendToLinked(Request r) {
         TelegramLinks.Link link = links.find(r.wantedPhone).orElse(null);
         if (link == null) return false;
-        check(perPhone, r.wantedPhone);
         synchronized (r) {
             String code = newCode(r, r.wantedPhone, link.firstName(), link.lastName());
             try {
                 sendCode(r, link.chatId(), code);
-            } catch (TelegramClient.TelegramException e) {
+            } catch (OtpChannel.DeliveryFailed e) {
                 log.warn(e.getMessage());
-                if (e.chatGone()) links.remove(r.wantedPhone);
-                r.codeHash = null;
+                if (e.recipientGone()) links.remove(r.wantedPhone);
+                otp.discard(r.id);
                 return false;
             }
             r.telegramUser = link.telegramUser();
@@ -167,18 +163,11 @@ public class TelegramSignInService {
         if (r == null) throw gone();
         synchronized (r) {
             if (r.used || r.expires.isBefore(Instant.now())) throw gone();
-            if (r.codeHash == null) throw new ApiException(409, "CODE_NOT_SENT", "Share your phone number with the bot first");
-            if (r.codeExpires.isBefore(Instant.now())) {
-                drop(r);
-                throw new ApiException(410, "CODE_EXPIRED", "The code has expired; start again");
-            }
-            if (!MessageDigest.isEqual(r.codeHash, hash(r.id, code == null ? "" : code.trim()))) {
-                r.wrong++;
-                if (r.wrong >= ATTEMPTS) {
-                    drop(r);
-                    throw new ApiException(429, "TOO_MANY_ATTEMPTS", "Too many wrong codes; start again", Map.of("attemptsLeft", 0));
-                }
-                throw new ApiException(401, "CODE_WRONG", "That code is not right", Map.of("attemptsLeft", ATTEMPTS - r.wrong));
+            try {
+                otp.verify(r.id, code);
+            } catch (ApiException e) {
+                if (e.code().equals("CODE_EXPIRED") || e.code().equals("TOO_MANY_ATTEMPTS")) drop(r);
+                throw e;
             }
             drop(r);
             return new Proven(r.role, r.phone, r.firstName, r.lastName, r.language);
@@ -266,44 +255,45 @@ public class TelegramSignInService {
         String code;
         synchronized (r) {
             if (r.used || (r.telegramUser != null && r.telegramUser != sender)) return;
-            if (r.codeHash != null) {   // one code for a request: asking again would give more guesses
+            if (otp.has(r.id)) {   // one code for a request: asking again would give more guesses
                 say(chat, r.language, "A code was already sent. For a new one, start again from the app.",
                     "تم إرسال الرمز بالفعل. للحصول على رمز جديد ابدأ من التطبيق مرة أخرى.", null);
                 return;
             }
-            if (perPhone.acquire(phone) > 0) {
+            r.telegramUser = sender;
+            r.chatId = chat;
+            try {
+                code = newCode(r, phone, firstName, lastName);
+            } catch (ApiException tooMany) {
                 say(chat, r.language, "Too many codes were asked for this number. Try again later.", "طُلبت رموز كثيرة لهذا الرقم. حاول لاحقا.", null);
                 return;
             }
-            r.telegramUser = sender;
-            r.chatId = chat;
-            code = newCode(r, phone, firstName, lastName);
         }
-        sendCode(r, chat, code);
+        try {
+            sendCode(r, chat, code);
+        } catch (OtpChannel.DeliveryFailed e) {
+            log.warn(e.getMessage());
+            otp.discard(r.id);
+        }
     }
 
     private Request waitingFor(String phone) {
         Instant now = Instant.now();
         return byId.values().stream()
-            .filter(r -> phone.equals(r.wantedPhone) && r.codeHash == null && r.telegramUser == null && r.expires.isAfter(now))
+            .filter(r -> phone.equals(r.wantedPhone) && !otp.has(r.id) && r.telegramUser == null && r.expires.isAfter(now))
             .max(Comparator.comparing(r -> r.created)).orElse(null);
     }
 
     private String newCode(Request r, String phone, String firstName, String lastName) {
-        String code = String.format("%06d", random.nextInt(1_000_000));
+        String code = otp.issue(r.id, phone);
         r.phone = phone;
         r.firstName = firstName;
         r.lastName = lastName;
-        r.codeHash = hash(r.id, code);
-        r.codeExpires = Instant.now().plus(CODE_LIFE);
         return code;
     }
 
     private void sendCode(Request r, long chat, String code) {
-        say(chat, r.language,
-            "Your code for Barq: " + code + "\nEnter this code only if you started this sign-in. Don't share it with anyone. If you didn't, ignore this.",
-            "رمزك لـ برق: " + code + "\nأدخل هذا الرمز فقط إذا كنت أنت من بدأ تسجيل الدخول. لا تشاركه مع أحد. إن لم تكن أنت، تجاهل هذه الرسالة.",
-            Map.of("remove_keyboard", true));
+        channel.send(Long.toString(chat), code, r.language);
     }
 
     private void say(long chat, String language, String english, String arabic, Map<String, Object> markup) {
@@ -338,7 +328,7 @@ public class TelegramSignInService {
             if (r.expires.isBefore(now)) drop(r);
         }
         perVisitor.purge();
-        perPhone.purge();
+        otp.purge();
         overall.purge();
     }
 
@@ -348,7 +338,7 @@ public class TelegramSignInService {
         byLink.clear();
         byChat.clear();
         perVisitor.clear();
-        perPhone.clear();
+        otp.clear();
         overall.clear();
     }
 
@@ -362,13 +352,5 @@ public class TelegramSignInService {
         byte[] b = new byte[bytes];
         random.nextBytes(b);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(b);
-    }
-
-    private static byte[] hash(String requestId, String code) {
-        try {
-            return MessageDigest.getInstance("SHA-256").digest((requestId + ":" + code).getBytes(StandardCharsets.UTF_8));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
     }
 }

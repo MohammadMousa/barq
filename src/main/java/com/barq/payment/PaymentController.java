@@ -32,13 +32,16 @@ public class PaymentController {
     private final SessionService sessions;
     private final PaymentService payments;
     private final ObjectMapper json;
+    private final com.barq.integration.WebhookEvents events;
     private final String stripeWebhookSecret;
 
     public PaymentController(SessionService sessions, PaymentService payments, ObjectMapper json,
+                             com.barq.integration.WebhookEvents events,
                              @Value("${barq.stripe.webhook-secret:}") String stripeWebhookSecret) {
         this.sessions = sessions;
         this.payments = payments;
         this.json = json;
+        this.events = events;
         this.stripeWebhookSecret = stripeWebhookSecret.trim();
     }
 
@@ -64,14 +67,18 @@ public class PaymentController {
     public ResponseEntity<Void> stripe(@RequestBody String payload,
                                        @RequestHeader(value = "Stripe-Signature", required = false) String signature) throws IOException {
         if (!signedByStripe(payload, signature)) return ResponseEntity.status(400).build();
-        payments.notified("stripe", json.readTree(payload).path("data").path("object").path("id").asText());
+        var event = json.readTree(payload);
+        String id = event.path("id").asText(), object = event.path("data").path("object").path("id").asText();
+        events.once("stripe", id.isEmpty() ? com.barq.integration.WebhookEvents.hash(payload) : id, () -> payments.notified("stripe", object));
         return ResponseEntity.ok().build();
     }
 
     @PostMapping("/payments/webhooks/myfatoorah")
     public void myfatoorah(@RequestBody String payload) throws IOException {
         String invoice = json.readTree(payload).path("Data").path("InvoiceId").asText();
-        if (!invoice.isEmpty()) payments.notified("myfatoorah", invoice);
+        // MyFatoorah sends no event id: the same body twice is the same event.
+        if (!invoice.isEmpty())
+            events.once("myfatoorah", com.barq.integration.WebhookEvents.hash(payload), () -> payments.notified("myfatoorah", invoice));
     }
 
     private boolean signedByStripe(String payload, String header) {

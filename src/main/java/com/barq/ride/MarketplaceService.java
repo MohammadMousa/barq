@@ -5,6 +5,8 @@ import com.barq.notify.NotificationService;
 import com.barq.notify.NotificationType;
 import com.barq.common.ApiException;
 import com.barq.common.Geo;
+import com.barq.geo.Maps;
+import com.barq.geo.MapsProvider;
 import com.barq.common.PhoneNumbers;
 import com.barq.config.SettingsRepository;
 import com.barq.driver.DriverService;
@@ -36,7 +38,8 @@ public class MarketplaceService {
     public record Parcel(String category, String size, String description, String recipientName, String recipientPhone) {}
 
     public record NewRequest(String service, Geo.Point pickup, String pickupAddress, Geo.Point dropoff, String dropoffAddress,
-                             Integer passengers, String notes, BigDecimal price, Parcel parcel, String paymentMethod) {}
+                             Integer passengers, String notes, BigDecimal price, Parcel parcel, String paymentMethod,
+                             java.time.Instant scheduledAt, List<RequestStops.Stop> stops) {}
 
     private static final String REQUEST_COLUMNS =
         "r.id, r.service, r.status, r.currency, r.pickup_lat AS pickupLat, r.pickup_lng AS pickupLng, " +
@@ -45,47 +48,63 @@ public class MarketplaceService {
         "r.duration_s AS durationSeconds, r.suggested_fare AS suggestedFare, r.min_price AS minPrice, " +
         "r.max_price AS maxPrice, r.proposed_price AS proposedPrice, r.expires_at AS expiresAt, r.created_at AS createdAt, " +
         "r.parcel_category AS parcelCategory, r.parcel_size AS parcelSize, r.parcel_description AS parcelDescription, " +
-        "r.payment_method AS paymentMethod";
+        "r.payment_method AS paymentMethod, r.scheduled_at AS scheduledAt";
 
     private final JdbcTemplate jdbc;
     private final SettingsRepository settings;
-    private final RouteService routes;
+    private final Maps maps;
     private final FareService fares;
     private final DriverService drivers;
     private final LedgerService ledger;
     private final Events events;
     private final NotificationService notifications;
     private final PaymentMethods payments;
+    private final com.barq.config.FeatureFlags flags;
+    private final RequestStops stops;
     private final SecureRandom random = new SecureRandom();
 
-    public MarketplaceService(JdbcTemplate jdbc, SettingsRepository settings, RouteService routes, FareService fares,
+    public MarketplaceService(JdbcTemplate jdbc, SettingsRepository settings, Maps maps, FareService fares,
                               DriverService drivers, LedgerService ledger, Events events, NotificationService notifications,
-                              PaymentMethods payments) {
+                              PaymentMethods payments, com.barq.config.FeatureFlags flags, RequestStops stops) {
+        this.stops = stops;
+        this.flags = flags;
         this.payments = payments;
         this.notifications = notifications;
         this.jdbc = jdbc;
         this.settings = settings;
-        this.routes = routes;
+        this.maps = maps;
         this.fares = fares;
         this.drivers = drivers;
         this.ledger = ledger;
         this.events = events;
     }
 
-    public Map<String, Object> estimate(Geo.Point pickup, Geo.Point dropoff) {
+    public Map<String, Object> estimate(Geo.Point pickup, Geo.Point dropoff, List<RequestStops.Stop> stopList) {
         var country = settings.activeCountry();
-        var route = route(pickup, dropoff);
+        var route = route(pickup, dropoff, stopPoints("RIDE", stopList));
         var price = fares.price(country, route.distanceMetres());
         return Map.of("currency", country.currency(), "distanceMetres", route.distanceMetres(),
             "durationSeconds", route.durationSeconds(), "path", route.path(),
             "suggestedFare", price.suggested(), "minPrice", price.min(), "maxPrice", price.max());
     }
 
-    private RouteService.Route route(Geo.Point pickup, Geo.Point dropoff) {
-        if (pickup == null || dropoff == null) throw ApiException.invalid("pickup and dropoff are required");
-        pickup.checked("pickup");
-        dropoff.checked("dropoff");
-        var route = routes.route(pickup, dropoff);
+    // Stops are for rides only and need the feature switched on.
+    private List<Geo.Point> stopPoints(String service, List<RequestStops.Stop> list) {
+        if (list == null || list.isEmpty()) return List.of();
+        if (!flags.enabled(com.barq.config.FeatureFlags.MULTIPLE_STOPS))
+            throw new ApiException(409, "FEATURE_OFF", "Stops are not available");
+        if (!service.equals("RIDE")) throw ApiException.invalid("A parcel cannot have stops");
+        return RequestStops.points(list, settings.intValue("max_stops", 3));
+    }
+
+    private MapsProvider.Route route(Geo.Point pickup, Geo.Point dropoff, List<Geo.Point> between) {
+        maps.validate(pickup, "pickup");
+        maps.validate(dropoff, "dropoff");
+        List<Geo.Point> all = new java.util.ArrayList<>();
+        all.add(pickup);
+        all.addAll(between);
+        all.add(dropoff);
+        var route = maps.route(all);
         if (route.distanceMetres() < 100) throw new ApiException(400, "TOO_CLOSE", "Pickup and destination are too close");
         if (route.distanceMetres() > settings.intValue("max_trip_km", 150) * 1000)
             throw new ApiException(400, "TOO_FAR", "This route is too long");
@@ -112,9 +131,10 @@ public class MarketplaceService {
         if (!jdbc.queryForList("SELECT 1 FROM trips WHERE customer_id = ? AND status = 'COMPLETED' AND payment_method <> 'cash' " +
                 "AND paid_at IS NULL LIMIT 1", customerId).isEmpty())
             throw new ApiException(409, "UNPAID_TRIP", "Pay your last trip first");
-        var route = route(in.pickup(), in.dropoff());
+        var route = route(in.pickup(), in.dropoff(), stopPoints(service, in.stops()));
         var price = fares.price(country, route.distanceMetres());
         BigDecimal proposed = checkPrice(in.price(), price.min(), price.max(), country.currencyDecimals());
+        if (in.scheduledAt() != null) return schedule(customerId, in, key, service, passengers, parcel, payment, country, route, price, proposed);
         if (!jdbc.queryForList("SELECT 1 FROM trips WHERE active_customer = ?", customerId).isEmpty())
             throw new ApiException(409, "TRIP_RUNNING", "You already have a trip");
         expireDue();
@@ -136,11 +156,88 @@ public class MarketplaceService {
             if (again != null) return again;
             throw new ApiException(409, "REQUEST_OPEN", "You already have an open request");
         }
+        stops.save(id, in.stops());
         notifications.customer(customerId, NotificationType.REQUEST_CREATED, "requestId", id);
         var near = nearbyDrivers(id);
         for (long driverId : near) events.driver(driverId, "request.new", "requestId", id);
         notifications.drivers(near, NotificationType.NEW_REQUEST, "requestId", id, "price", proposed, "currency", country.currency());
         return id;
+    }
+
+    // A booking for later. It waits as SCHEDULED; activateDue() opens it before the pickup time.
+    private long schedule(long customerId, NewRequest in, String key, String service, int passengers, Parcel parcel, String payment,
+                          SettingsRepository.Country country, MapsProvider.Route route, FareService.Price price, BigDecimal proposed) {
+        if (!flags.enabled(com.barq.config.FeatureFlags.SCHEDULED_RIDES))
+            throw new ApiException(409, "FEATURE_OFF", "Booking for later is not available");
+        var now = java.time.Instant.now();
+        var earliest = now.plus(java.time.Duration.ofMinutes(settings.intValue("scheduled_min_lead_minutes", 30)));
+        var latest = now.plus(java.time.Duration.ofDays(settings.intValue("scheduled_max_days", 7)));
+        if (in.scheduledAt().isBefore(earliest) || in.scheduledAt().isAfter(latest))
+            throw new ApiException(400, "SCHEDULE_OUT_OF_RANGE", "Choose a time later than the minimum notice and within the allowed days",
+                Map.of("earliest", earliest.toString(), "latest", latest.toString()));
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM ride_requests WHERE customer_id = ? AND status = 'SCHEDULED'", Integer.class, customerId)
+            >= settings.intValue("scheduled_max_pending", 3))
+            throw new ApiException(409, "TOO_MANY_BOOKINGS", "You have too many bookings waiting");
+        java.sql.Timestamp at = java.sql.Timestamp.from(in.scheduledAt());
+        try {
+            jdbc.update("INSERT INTO ride_requests (customer_id, status, country_code, currency, pickup_lat, pickup_lng, pickup_address, " +
+                    "dropoff_lat, dropoff_lng, dropoff_address, passengers, notes, distance_m, duration_s, suggested_fare, " +
+                    "min_price, max_price, proposed_price, idempotency_key, service, parcel_category, parcel_size, parcel_description, " +
+                    "recipient_name, recipient_phone, payment_method, expires_at, scheduled_at) " +
+                    "VALUES (?,'SCHEDULED',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                customerId, country.code(), country.currency(), in.pickup().lat(), in.pickup().lng(), cut(in.pickupAddress(), 255),
+                in.dropoff().lat(), in.dropoff().lng(), cut(in.dropoffAddress(), 255), passengers, cut(in.notes(), 500),
+                route.distanceMetres(), route.durationSeconds(), price.suggested(), price.min(), price.max(), proposed, key,
+                service, parcel.category(), parcel.size(), parcel.description(), parcel.recipientName(), parcel.recipientPhone(), payment,
+                at, at);
+        } catch (DuplicateKeyException e) {
+            var again = byKey(customerId, key);
+            if (again != null) return again;
+            throw e;
+        }
+        long id = jdbc.queryForObject("SELECT MAX(id) FROM ride_requests WHERE customer_id = ? AND status = 'SCHEDULED'", Long.class, customerId);
+        stops.save(id, in.stops());
+        return id;
+    }
+
+    // Opens bookings whose time is near. A customer who is busy (an open request or a trip) is tried again at the next
+    // tick; one still blocked after the booked time plus the request window loses the booking.
+    @Scheduled(fixedDelay = 5000)
+    public void activateDue() {
+        int ttl = settings.intValue("request_ttl_seconds", 300);
+        var due = jdbc.queryForList("SELECT id, customer_id, proposed_price, currency, " +
+            "scheduled_at + INTERVAL ? SECOND <= CURRENT_TIMESTAMP(3) AS late FROM ride_requests WHERE status = 'SCHEDULED' " +
+            "AND scheduled_at <= CURRENT_TIMESTAMP(3) + INTERVAL ? MINUTE ORDER BY scheduled_at LIMIT 100",
+            ttl, settings.intValue("scheduled_open_minutes", 15));
+        for (var r : due) {
+            long id = number(r.get("id")), customerId = number(r.get("customer_id"));
+            if (number(r.get("late")) == 1) {
+                if (jdbc.update("UPDATE ride_requests SET status = 'EXPIRED' WHERE id = ? AND status = 'SCHEDULED'", id) > 0) {
+                    events.customer(customerId, "request.closed", "requestId", id);
+                    notifications.customer(customerId, NotificationType.REQUEST_EXPIRED, "requestId", id);
+                }
+                continue;
+            }
+            if (!jdbc.queryForList("SELECT 1 FROM trips WHERE active_customer = ?", customerId).isEmpty()) continue;
+            int opened;
+            try {
+                opened = jdbc.update("UPDATE ride_requests SET status = 'OPEN', expires_at = CURRENT_TIMESTAMP(3) + INTERVAL ? SECOND " +
+                    "WHERE id = ? AND status = 'SCHEDULED'", ttl, id);
+            } catch (DuplicateKeyException busy) {
+                continue;   // the customer has another open request
+            }
+            if (opened == 0) continue;
+            events.customer(customerId, "request.updated", "requestId", id);
+            notifications.customer(customerId, NotificationType.REQUEST_CREATED, "requestId", id);
+            var near = nearbyDrivers(id);
+            for (long driverId : near) events.driver(driverId, "request.new", "requestId", id);
+            notifications.drivers(near, NotificationType.NEW_REQUEST, "requestId", id, "price", r.get("proposed_price"), "currency", r.get("currency"));
+        }
+    }
+
+    public List<Map<String, Object>> scheduledFor(long customerId) {
+        return stops.attachAll(jdbc.queryForList("SELECT " + REQUEST_COLUMNS + " FROM ride_requests r WHERE r.customer_id = ? AND r.status = 'SCHEDULED' " +
+            "ORDER BY r.scheduled_at", customerId), "id");
     }
 
     private Parcel checkParcel(Parcel p, String callingCode) {
@@ -203,7 +300,7 @@ public class MarketplaceService {
         var here = jdbc.queryForList("SELECT lat FROM driver_presence WHERE driver_id = ? AND online", Double.class, driverId);
         if (here.isEmpty()) return List.of();
         Object[] a = area(here.get(0));
-        return jdbc.queryForList("SELECT " + REQUEST_COLUMNS + ", " +
+        return stops.attachAll(jdbc.queryForList("SELECT " + REQUEST_COLUMNS + ", " +
                 "ROUND(ST_Distance_Sphere(POINT(r.pickup_lng, r.pickup_lat), POINT(p.lng, p.lat))) AS metresToPickup, " +
                 "(SELECT o.id FROM offers o WHERE o.request_id = r.id AND o.driver_id = p.driver_id AND o.status = 'PENDING' " +
                 " AND o.expires_at > CURRENT_TIMESTAMP(3)) AS myOfferId, " +
@@ -211,7 +308,7 @@ public class MarketplaceService {
                 " AND o.expires_at > CURRENT_TIMESTAMP(3)) AS myOfferPrice, " +
                 "(SELECT ROUND(AVG(g.stars), 1) FROM ratings g WHERE g.ratee_id = r.customer_id AND g.rater_role = 'DRIVER' AND NOT g.hidden) AS customerRating" +
                 ELIGIBLE + " AND p.driver_id = ? ORDER BY metresToPickup LIMIT 30",
-            a[0], a[1], a[2], a[3], a[4], a[5], driverId);
+            a[0], a[1], a[2], a[3], a[4], a[5], driverId), "id");
     }
 
     // Offering the proposed price is how a driver accepts it. A second offer replaces the first.
@@ -225,6 +322,10 @@ public class MarketplaceService {
             throw new ApiException(409, "NOT_ELIGIBLE", "You cannot take this request now");
         int decimals = settings.activeCountry().currencyDecimals();
         BigDecimal checked = checkPrice(price, (BigDecimal) request.get("min_price"), (BigDecimal) request.get("max_price"), decimals);
+        // Bidding off: the only offer is the customer's own price.
+        if (!flags.enabled(com.barq.config.FeatureFlags.BIDDING)
+            && checked.compareTo((BigDecimal) request.get("proposed_price")) != 0)
+            throw new ApiException(409, "BIDDING_OFF", "Drivers can only accept the proposed price");
         jdbc.update("UPDATE offers SET status = 'WITHDRAWN' WHERE request_id = ? AND driver_id = ? AND status = 'PENDING'",
             requestId, driverId);
         jdbc.update("INSERT INTO offers (request_id, driver_id, price, expires_at) VALUES (?,?,?, " +
@@ -260,8 +361,8 @@ public class MarketplaceService {
     }
 
     public Map<String, Object> openRequest(long customerId) {
-        return jdbc.queryForList("SELECT " + REQUEST_COLUMNS + " FROM ride_requests r " +
-            "WHERE r.open_customer = ? AND r.expires_at > CURRENT_TIMESTAMP(3)", customerId).stream().findFirst().orElse(null);
+        return stops.attach(jdbc.queryForList("SELECT " + REQUEST_COLUMNS + " FROM ride_requests r " +
+            "WHERE r.open_customer = ? AND r.expires_at > CURRENT_TIMESTAMP(3)", customerId).stream().findFirst().orElse(null), "id");
     }
 
     public void reject(long customerId, long offerId) {
@@ -333,7 +434,7 @@ public class MarketplaceService {
             String.class, requestId, customerId);
         if (rows.isEmpty()) throw notFound();
         if ("ASSIGNED".equals(rows.get(0))) throw new ApiException(409, "ALREADY_ASSIGNED", "Cancel the trip instead");
-        if (!"OPEN".equals(rows.get(0))) return;
+        if (!"OPEN".equals(rows.get(0)) && !"SCHEDULED".equals(rows.get(0))) return;
         jdbc.update("UPDATE ride_requests SET status = 'CANCELLED' WHERE id = ?", requestId);
         for (long driverId : jdbc.queryForList("SELECT driver_id FROM offers WHERE request_id = ? AND status = 'PENDING'",
             Long.class, requestId)) {
@@ -364,7 +465,7 @@ public class MarketplaceService {
     }
 
     private Map<String, Object> lockOpenRequest(long requestId) {
-        var rows = jdbc.queryForList("SELECT customer_id, currency, min_price, max_price, payment_method, service FROM ride_requests " +
+        var rows = jdbc.queryForList("SELECT customer_id, currency, min_price, max_price, proposed_price, payment_method, service FROM ride_requests " +
             "WHERE id = ? AND status = 'OPEN' AND expires_at > CURRENT_TIMESTAMP(3) FOR UPDATE", requestId);
         if (rows.isEmpty()) throw new ApiException(409, "REQUEST_CLOSED", "This request is no longer open");
         return rows.get(0);

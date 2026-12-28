@@ -26,7 +26,7 @@ public class TripService {
     private static final int MAX_CODE_ATTEMPTS = 5;
 
     private static final String COLUMNS =
-        "t.id, t.status, t.fare, t.currency, t.payment_method AS paymentMethod, t.created_at AS createdAt, " +
+        "t.id, t.request_id AS requestId, t.status, t.fare, t.currency, t.payment_method AS paymentMethod, t.created_at AS createdAt, " +
         "t.completed_at AS completedAt, t.cash_confirmed_at AS cashConfirmedAt, " +
         "r.pickup_lat AS pickupLat, r.pickup_lng AS pickupLng, r.pickup_address AS pickupAddress, " +
         "r.dropoff_lat AS dropoffLat, r.dropoff_lng AS dropoffLng, r.dropoff_address AS dropoffAddress, " +
@@ -43,9 +43,11 @@ public class TripService {
     private final NotificationService notifications;
 
     private final SettingsRepository settings;
+    private final RequestStops stops;
 
     public TripService(JdbcTemplate jdbc, LedgerService ledger, Events events, NotificationService notifications,
-                       SettingsRepository settings) {
+                       SettingsRepository settings, RequestStops stops) {
+        this.stops = stops;
         this.settings = settings;
         this.notifications = notifications;
         this.jdbc = jdbc;
@@ -91,11 +93,11 @@ public class TripService {
     }
 
     public Map<String, Object> runningForCustomer(long customerId) {
-        return canCancel(first(jdbc.queryForList(FOR_CUSTOMER + "WHERE t.active_customer = ?", customerId)), false);
+        return canCancel(stops.attach(first(jdbc.queryForList(FOR_CUSTOMER + "WHERE t.active_customer = ?", customerId)), "requestId"), false);
     }
 
     public Map<String, Object> forCustomer(long customerId, long tripId) {
-        return required(jdbc.queryForList(FOR_CUSTOMER + "WHERE t.customer_id = ? AND t.id = ?", customerId, tripId));
+        return stops.attach(required(jdbc.queryForList(FOR_CUSTOMER + "WHERE t.customer_id = ? AND t.id = ?", customerId, tripId)), "requestId");
     }
 
     public List<Map<String, Object>> historyForCustomer(long customerId) {
@@ -106,9 +108,9 @@ public class TripService {
 
     // A completed trip stays current until the driver confirms the cash.
     public Map<String, Object> currentForDriver(long driverId) {
-        return canCancel(first(jdbc.queryForList(FOR_DRIVER + "WHERE t.driver_id = ? AND (t.active_driver IS NOT NULL " +
+        return canCancel(stops.attach(first(jdbc.queryForList(FOR_DRIVER + "WHERE t.driver_id = ? AND (t.active_driver IS NOT NULL " +
             "OR (t.status = 'COMPLETED' AND t.payment_method = 'cash' AND t.cash_confirmed_at IS NULL)) " +
-            "ORDER BY t.active_driver IS NULL, t.id DESC LIMIT 1", driverId)), true);
+            "ORDER BY t.active_driver IS NULL, t.id DESC LIMIT 1", driverId)), "requestId"), true);
     }
 
     /** What the driver did since midnight (server time): finished trips and what they earned after commission. */
@@ -119,7 +121,7 @@ public class TripService {
     }
 
     public Map<String, Object> forDriver(long driverId, long tripId) {
-        return required(jdbc.queryForList(FOR_DRIVER + "WHERE t.driver_id = ? AND t.id = ?", driverId, tripId));
+        return stops.attach(required(jdbc.queryForList(FOR_DRIVER + "WHERE t.driver_id = ? AND t.id = ?", driverId, tripId)), "requestId");
     }
 
     public List<Map<String, Object>> historyForDriver(long driverId) {
@@ -191,6 +193,24 @@ public class TripService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void arrived(long driverId, long tripId) {
         move(lock(tripId, driverId, true), "DRIVER_EN_ROUTE", "DRIVER_ARRIVED", driverId);
+    }
+
+    // The driver reached a stop. Stops are taken in order, only while the trip is in progress; repeating is harmless.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void stopReached(long driverId, long tripId, int position) {
+        Row trip = lock(tripId, driverId, true);
+        if (!trip.status().equals("IN_PROGRESS"))
+            throw new ApiException(409, "WRONG_STATE", "The trip is " + trip.status(), Map.of("status", trip.status()));
+        long requestId = jdbc.queryForObject("SELECT request_id FROM trips WHERE id = ?", Long.class, tripId);
+        var rows = jdbc.queryForList("SELECT reached_at IS NOT NULL FROM request_stops WHERE request_id = ? AND position = ?",
+            Boolean.class, requestId, position);
+        if (rows.isEmpty()) throw new ApiException(404, "NOT_FOUND", "No such stop");
+        if (rows.get(0)) return;
+        if (position > 1 && jdbc.queryForList("SELECT 1 FROM request_stops WHERE request_id = ? AND position = ? AND reached_at IS NOT NULL",
+                requestId, position - 1).isEmpty())
+            throw new ApiException(409, "STOP_ORDER", "Reach the earlier stop first");
+        jdbc.update("UPDATE request_stops SET reached_at = CURRENT_TIMESTAMP(3) WHERE request_id = ? AND position = ?", requestId, position);
+        events.customer(trip.customerId(), "trip.updated", "tripId", tripId, "status", trip.status());
     }
 
     // A wrong code must still be counted, so the refusal does not roll the transaction back.

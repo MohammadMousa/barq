@@ -11,7 +11,7 @@ import java.math.BigDecimal;
 public class AuditService {
 
     // What an entry is about.
-    public enum Subject { DRIVER, CUSTOMER, USER, PAYMENT, REFUND, TRIP, RATING, SETTING }
+    public enum Subject { DRIVER, CUSTOMER, USER, PAYMENT, REFUND, TRIP, RATING, SETTING, PAGE }
 
     private final JdbcTemplate jdbc;
 

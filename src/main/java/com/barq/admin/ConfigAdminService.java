@@ -60,7 +60,9 @@ public class ConfigAdminService {
     public void saveSettings(long adminId, Map<String, String> values) {
         for (var e : values.entrySet()) {
             String key = e.getKey(), value = e.getValue() == null ? "" : e.getValue().trim();
-            switch (key) {
+            if (com.barq.config.FeatureFlags.isFlagKey(key)) {
+                if (!value.equals("true") && !value.equals("false")) throw ApiException.invalid(key + " must be true or false");
+            } else switch (key) {
                 case "commission_rate" -> decimal(key, value, "0", "0.5");
                 case "request_ttl_seconds" -> whole(key, value, 30, 3600);
                 case "offer_ttl_seconds" -> whole(key, value, 10, 3600);
@@ -68,6 +70,17 @@ public class ConfigAdminService {
                 case "location_stale_seconds" -> whole(key, value, 15, 3600);
                 case "max_trip_km" -> whole(key, value, 1, 2000);
                 case "session_cap" -> whole(key, value, 0, 1000);
+                case "max_stops" -> whole(key, value, 1, 5);
+                case "platform_name_en", "platform_name_ar" -> {
+                    if (value.isBlank() || value.length() > 100) throw ApiException.invalid(key + " must be 1-100 characters");
+                }
+                case "support_contact" -> {
+                    if (value.length() > 100) throw ApiException.invalid(key + " must be at most 100 characters");
+                }
+                case "scheduled_min_lead_minutes" -> whole(key, value, 1, 1440);
+                case "scheduled_max_days" -> whole(key, value, 1, 60);
+                case "scheduled_open_minutes" -> whole(key, value, 1, 240);
+                case "scheduled_max_pending" -> whole(key, value, 1, 20);
                 case "approaching_radius_m" -> whole(key, value, 50, 10_000);
                 case "languages" -> {
                     if (!List.of("en,ar", "ar,en", "en", "ar").contains(value)) throw ApiException.invalid("languages: en, ar or both");

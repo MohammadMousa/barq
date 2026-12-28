@@ -6,14 +6,16 @@ Java 17, Spring Boot, MySQL 8, Flyway, `JdbcTemplate` (no JPA). Plain controller
 
 | Package | Holds |
 |---|---|
-| `auth`, `auth/telegram` | sessions (opaque bearer tokens, stored hashed), admin login, Telegram bot sign-in and alerts |
-| `config` | settings, countries, payment methods, public config, CORS |
+| `auth`, `auth/otp`, `auth/telegram` | sessions (opaque bearer tokens, stored hashed), admin login, one-time codes (`OtpCodes`, `OtpChannel`), Telegram bot sign-in and alerts |
+| `config` | settings, countries, payment methods, feature flags (`FeatureFlags`), public config, CORS |
 | `ride` | `MarketplaceService` (requests, offers, acceptance, expiry), `TripService` (trip states, codes, cancel, cash), fares, routes |
 | `driver` | driver profile, availability, location, documents and review, earnings by day |
 | `ledger` | the driver wallet: every money movement |
 | `payment` | provider interface, Stripe, MyFatoorah, checkout/verify/refund, webhooks, the return page (`PaymentPage`, with the bundled Readex Pro and IBM Plex Sans Arabic fonts) |
-| `geo` | address search |
+| `geo` | `Maps` (what the code uses for routes, addresses, coordinates) over `MapsProvider` (OpenStreetMap adapter) |
+| `integration` | how outside services are called (`Integrations`: timeouts, retries, error categories, log line), webhook once-only (`WebhookEvents`), email (`email/`), the integrations health page |
 | `notify` | stored notifications and their delivery |
+| `pages` | policy pages (terms, privacy, FAQ...): drafts, versions, the sandboxed public page |
 | `rating` | ratings both ways |
 | `realtime` | the `/ws` socket and `Events` |
 | `admin`, `audit` | dashboard reads and configuration writes, insights (`InsightsService`), audit log (action code, subject, amount, note) |
@@ -22,8 +24,8 @@ Java 17, Spring Boot, MySQL 8, Flyway, `JdbcTemplate` (no JPA). Plain controller
 ## Data
 
 `users` + `user_roles` (one phone can be customer and driver) · `sessions` · `telegram_links` ·
-`driver_profiles`, `driver_presence`, `driver_documents` · `ride_requests` → `offers` → `trips` (`trip_events`,
-`trip_locations`) · `ledger_entries` · `payments` → `refunds` · `ratings` · `notifications` · `audit_log` ·
+`driver_profiles`, `driver_presence`, `driver_documents` · `ride_requests` (+ `request_stops`) → `offers` → `trips` (`trip_events`,
+`trip_locations`) · `ledger_entries` · `payments` → `refunds` · `webhook_events` · `page_versions` · `ratings` · `notifications` · `audit_log` ·
 configuration: `settings`, `countries`, `fare_rules`, `payment_methods`, `country_payment_methods`,
 `vehicle_types`, `parcel_categories`, `document_types`.
 
@@ -59,6 +61,7 @@ Expire requests/offers (5 s) · deliver notifications (2 s) · poll open payment
 
 - **Setting:** insert in a new migration; validate it in `ConfigAdminService`; label it (and give choices) in
   `barq_admin/lib/pages/settings.dart`; read it with `SettingsRepository.value`.
+- **Any provider** (payments, maps, email, code channel): see [integrations.md](integrations.md).
 - **Payment provider:** implement `PaymentProvider`; add rows to `payment_methods` and `country_payment_methods`; name
   it in `barq_shared` `paymentName`. `PaymentMethods` offers it only when `configured()`.
 - **Notification:** add to `NotificationType` (en, ar), to `notificationText` in `barq_shared`, and the strings.

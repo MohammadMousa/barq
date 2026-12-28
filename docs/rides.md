@@ -62,6 +62,52 @@ Events: `request.new`, `request.closed`, `offer.new`, `offer.closed`, `trip.upda
 - The commission rate is copied onto the trip when the offer is accepted.
 - Ledger entries cannot be updated or deleted.
 - Settings are in the `settings` and `fare_rules` tables. The seeded fares and debt limits are placeholders.
+- **Feature flags** (`feature_*` settings, migration V7, edited with `PUT /api/admin/config/settings`, shown as `features` in
+  `GET /api/public/config`): `bidding` (off: a driver can only offer the proposed price, otherwise `409 BIDDING_OFF`),
+  `cash_payment`, `online_payment` (off: that kind is missing from `paymentMethods`), `scheduled_rides` and
+  `multiple_stops` (both default off; the features arrive in the next steps). Code asks `FeatureFlags.enabled(...)`.
+- **Scheduled rides** (V9, flag `scheduled_rides`): `POST /api/customer/requests` takes an optional `scheduledAt` (ISO
+  instant, UTC). It must be at least `scheduled_min_lead_minutes` (30) and at most `scheduled_max_days` (7) ahead, else
+  `400 SCHEDULE_OUT_OF_RANGE` (with `earliest`, `latest`); flag off gives `409 FEATURE_OFF`; more than
+  `scheduled_max_pending` (3) waiting gives `409 TOO_MANY_BOOKINGS`. The answer is the same `{requestId}`. The request has
+  status `SCHEDULED`, is invisible to drivers, and is listed in `GET /api/customer/current` as `scheduled` (newest
+  fields as for `request`, plus `scheduledAt`). `scheduled_open_minutes` (15) before the time it becomes `OPEN`
+  (same notifications and events as a new request; the customer gets `request.updated`) and the usual window runs. If the
+  customer is busy it is retried each 5 s; still blocked after the time plus the request window, it becomes `EXPIRED`
+  (`request.closed`). `POST /api/customer/requests/{id}/cancel` cancels a waiting booking. Open requests carry
+  `scheduledAt` too, so the driver app can label them.
+- **Multiple stops** (V10, flag `multiple_stops`, setting `max_stops` 1-5, default 3): rides only. `POST
+  /api/customer/estimate` and `POST /api/customer/requests` take an optional `stops`: `[{lat, lng, address}]` in the
+  order they are visited, between pickup and destination. The route, distance, time and fare use all points. Errors:
+  `409 FEATURE_OFF` (flag off), `400 TOO_MANY_STOPS` (with `maxStops`), `400` for a parcel or a stop without coordinates.
+  Requests (`request`, `scheduled`, the driver's `requests`) and trips (customer and driver) carry `stops`: `[{position,
+  lat, lng, address, reachedAt}]`, empty without stops. During the trip the driver calls `POST
+  /api/driver/trips/{id}/stops/{position}/reached` (only in progress, in order: `409 WRONG_STATE`, `409 STOP_ORDER`,
+  `404` for an unknown stop; repeating is harmless) and gets the trip back; the customer gets `trip.updated`. Completing
+  does not require every stop to be reached.
+- **Public config extras**: `maxStops` and `scheduling` {`minLeadMinutes`, `maxDays`} in `GET /api/public/config`.
+- **Dashboard**: `GET /api/admin/requests` and `GET /api/admin/trips` rows carry `stops` and (requests) `scheduledAt`;
+  `GET /api/admin/requests/scheduled` lists waiting bookings (`id, service, proposedPrice, currency, pickup/dropoff
+  lat and lng, distanceMetres, createdAt, scheduledAt, customerName, customerPhone, stops`), soonest first.
+- **Policy pages** (V11, `pages` package): terms, privacy, faq, safety-tips, driver-rules, each in `ar` and `en`, as a whole
+  HTML document with a draft and numbered published versions. Public: `GET /api/public/pages` →
+  `{pages:[{page, lang, updatedAt, url}]}` (published only); `GET /api/public/pages/{page}?lang=en|ar` → the HTML (the other
+  language when that one is not published, 404 when none), served with a sandbox Content-Security-Policy so nothing in it runs
+  (no scripts, forms or plugins; links open in a new window). Admin (`/api/admin/pages`): list; `GET /{page}/{lang}` →
+  `{draft, published, versions}`; `GET …/template` → starting text with the platform name and `support_contact` filled in
+  (generic wording, to be checked for the country's law); `PUT …/draft {html}` (≤ 200 KB; `413 PAGE_TOO_LARGE`);
+  `DELETE …/draft`; `POST …/publish` (`409 NO_DRAFT`); `GET …/versions/{id}`; `POST …/versions/{id}/restore` (into the draft).
+  Settings `platform_name_en`, `platform_name_ar`, `support_contact`. Publishing and restoring are audited (`PAGE_PUBLISHED`,
+  `PAGE_RESTORED`). Apps show links with `PageLinks` / `openPolicyPage` from `barq_shared` and open them in the browser.
+- **Webhook protection** (V8, `integration/WebhookEvents`): the first delivery of an event records it and runs the work;
+  a repeat is ignored; if the work fails the record is removed so the provider's retry is processed. Stripe: event `id`
+  (signature already checked). MyFatoorah: hash of the body (it sends no event id and no signature we can check; the
+  webhook only makes the server ask MyFatoorah, whose answer alone marks a payment paid).
+- **Correlation id**: every answer has `X-Correlation-Id` (a caller's own plain 8-64 character id is kept); every log line
+  carries it as `[cid]`.
+- **`GET /api/admin/integrations/health`** (admin): `status` and one row per integration (`database`, each payment
+  provider, `routing`, `address-search`, `telegram`) as `UP`, `DOWN` or `OFF` (not configured). Configuration only; no
+  provider is called and no key is shown.
 
 ## Not yet
 

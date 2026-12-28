@@ -128,6 +128,14 @@ public class DriverController {
         return trips.historyForDriver(driver(auth));
     }
 
+    @PostMapping("/trips/{id}/stops/{position}/reached")
+    public Map<String, Object> stopReached(@RequestHeader(value = "Authorization", required = false) String auth,
+                                           @PathVariable long id, @PathVariable int position) {
+        long driverId = driver(auth);
+        trips.stopReached(driverId, id, position);
+        return trips.forDriver(driverId, id);
+    }
+
     @PostMapping("/trips/{id}/{action}")
     public Map<String, Object> act(@RequestHeader(value = "Authorization", required = false) String auth,
                                    @PathVariable long id, @PathVariable String action,
