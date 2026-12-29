@@ -1,6 +1,6 @@
 # Barq — Backend
 
-Spring Boot REST API for Barq, a ride-hailing and parcel delivery marketplace where drivers compete on price.
+Spring Boot 4 REST API for Barq, a ride-hailing and parcel delivery marketplace where drivers compete on price.
 One deployment is one marketplace (not multi-tenant).
 
 Documentation: [docs/](docs/README.md).
@@ -13,6 +13,10 @@ Watch the demo: a ride and a parcel, from the customer's price to the driver's w
 
 - **Marketplace:** a customer proposes a price for a ride or a parcel, nearby drivers offer, the customer picks one. Trips run through start code, live location, cancellation rules and ratings both ways.
 - **Payment:** cash, or online through Stripe (cards) and MyFatoorah (mada, Apple Pay). The customer chooses the method with the request. Only the provider's own answer marks a trip paid; refunds can be partial or full. The page a customer returns to after paying is in the customer's language, with dark mode.
+- **Booking for later and stops:** a ride can be booked up to a week ahead and opens to drivers shortly before pickup, and a ride can have up to three stops between pickup and destination. Both are switched on or off in the dashboard, like bidding, cash and online payment.
+- **Trip sharing and SOS:** a customer shares a link that follows the trip on a web page without showing phone numbers or fares; customer or driver can raise an SOS that alerts the administrators by email (and Telegram, if configured) and is resolved in the dashboard.
+- **Driver documents:** each document carries an expiry date set on approval; drivers are warned before it runs out, and an expired required document sends the driver back to be reviewed.
+- **Policy pages:** terms, privacy, FAQ and others, written or uploaded as HTML in the dashboard, previewed on desktop and phone, and shown in both apps.
 - **Driver wallet:** an append-only ledger of cash collected, commission, settlements and payouts, and a driver earnings view by day, week and month with the cash and online split.
 - **Insights for the owner:** peak hours, how people pay, top drivers, why trips are cancelled, and commission by week.
 - **Audit log:** every administrative action is recorded as a code with who and what it concerned, worded by the dashboard in Arabic or English.
